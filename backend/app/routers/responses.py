@@ -1,0 +1,117 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import User, Survey, Response, Answer, Question
+from app.schemas import (
+    ResponseSubmission, ResponseResponse, ResponseDetail, AnswerResponse,
+)
+from app.auth import get_current_user, require_role
+
+router = APIRouter(prefix="/api", tags=["Responses"])
+
+
+@router.post("/surveys/{survey_id}/responses", response_model=ResponseResponse, status_code=status.HTTP_201_CREATED)
+def submit_response(
+    survey_id: int,
+    body: ResponseSubmission,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Submit a survey response with answers."""
+    survey = db.query(Survey).filter(Survey.id == survey_id).first()
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found")
+    if not survey.is_active:
+        raise HTTPException(status_code=400, detail="Survey is not active")
+
+    response = Response(
+        survey_id=survey_id,
+        enumerator_id=current_user.id,
+        duration_seconds=body.duration_seconds,
+        gps_lat=body.gps_lat,
+        gps_lng=body.gps_lng,
+    )
+    db.add(response)
+    db.flush()
+
+    for ans in body.answers:
+        answer = Answer(
+            response_id=response.id,
+            question_id=ans.question_id,
+            value=ans.value,
+            answer_duration_seconds=ans.answer_duration_seconds,
+        )
+        db.add(answer)
+
+    db.commit()
+    db.refresh(response)
+    return ResponseResponse(
+        id=response.id,
+        survey_id=response.survey_id,
+        enumerator_id=response.enumerator_id,
+        submitted_at=response.submitted_at,
+        duration_seconds=response.duration_seconds,
+        gps_lat=response.gps_lat,
+        gps_lng=response.gps_lng,
+        enumerator_name=current_user.name,
+    )
+
+
+@router.get("/surveys/{survey_id}/responses", response_model=list[ResponseResponse])
+def list_responses(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """List all responses for a survey (admin only)."""
+    rows = (
+        db.query(Response, User.name)
+        .join(User, Response.enumerator_id == User.id)
+        .filter(Response.survey_id == survey_id)
+        .all()
+    )
+    result = []
+    for resp, enumerator_name in rows:
+        r = ResponseResponse.model_validate(resp)
+        r.enumerator_name = enumerator_name
+        result.append(r)
+    return result
+
+
+@router.get("/responses/{response_id}", response_model=ResponseDetail)
+def get_response_detail(
+    response_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get response detail with answers and question text."""
+    response = db.query(Response).filter(Response.id == response_id).first()
+    if not response:
+        raise HTTPException(status_code=404, detail="Response not found")
+
+    enumerator = db.query(User).filter(User.id == response.enumerator_id).first()
+
+    answers = []
+    for ans in response.answers:
+        question = db.query(Question).filter(Question.id == ans.question_id).first()
+        answers.append(AnswerResponse(
+            id=ans.id,
+            response_id=ans.response_id,
+            question_id=ans.question_id,
+            value=ans.value,
+            answer_duration_seconds=ans.answer_duration_seconds,
+            question_text=question.text if question else None,
+        ))
+
+    return ResponseDetail(
+        id=response.id,
+        survey_id=response.survey_id,
+        enumerator_id=response.enumerator_id,
+        submitted_at=response.submitted_at,
+        duration_seconds=response.duration_seconds,
+        gps_lat=response.gps_lat,
+        gps_lng=response.gps_lng,
+        enumerator_name=enumerator.name if enumerator else None,
+        answers=answers,
+    )

@@ -1,0 +1,164 @@
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, ConfigDict
+
+
+# --- Auth ---
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserResponse(BaseModel):
+    id: int
+    name: str
+    email: str
+    role: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Survey ---
+class SurveyCreate(BaseModel):
+    title: str
+    description: str = ""
+
+
+class SurveyResponse(BaseModel):
+    id: int
+    title: str
+    description: Optional[str] = None
+    created_by: int
+    created_at: datetime
+    is_active: bool
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Question ---
+class QuestionCreate(BaseModel):
+    text: str
+    type: str = "single_select"
+    options_json: Optional[str] = None
+    order: int = 0
+    ai_generated: Optional[bool] = False
+
+
+class QuestionResponse(BaseModel):
+    id: int
+    survey_id: int
+    text: str
+    type: str
+    options_json: Optional[str] = None
+    order: int
+    ai_generated: bool
+    validation_status: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Branch Rule ---
+class BranchRuleCreate(BaseModel):
+    from_question_id: int
+    condition_json: dict
+    to_question_id: int
+
+
+class BranchRuleResponse(BaseModel):
+    id: int
+    survey_id: int
+    from_question_id: int
+    condition_json: str
+    to_question_id: int
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SurveyDetail(SurveyResponse):
+    questions: list[QuestionResponse] = []
+    branch_rules: list[BranchRuleResponse] = []
+
+
+# --- Response / Answer ---
+class AnswerSubmission(BaseModel):
+    question_id: int
+    value: str
+    answer_duration_seconds: float = 0.0
+
+
+class ResponseSubmission(BaseModel):
+    duration_seconds: float
+    gps_lat: float
+    gps_lng: float
+    answers: list[AnswerSubmission]
+
+
+class AnswerResponse(BaseModel):
+    id: int
+    response_id: int
+    question_id: int
+    value: Optional[str] = None
+    answer_duration_seconds: Optional[float] = None
+    question_text: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResponseResponse(BaseModel):
+    id: int
+    survey_id: int
+    enumerator_id: int
+    submitted_at: datetime
+    duration_seconds: Optional[float] = None
+    gps_lat: Optional[float] = None
+    gps_lng: Optional[float] = None
+    enumerator_name: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResponseDetail(ResponseResponse):
+    answers: list[AnswerResponse] = []
+
+
+# --- Fraud ---
+class FraudScoreResponse(BaseModel):
+    id: int
+    response_id: int
+    score: float
+    features_json: Optional[str] = None
+    explanation: Optional[str] = None
+    status: str
+    enumerator_name: Optional[str] = None
+    survey_title: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FraudUpdateRequest(BaseModel):
+    status: str
+
+
+# --- AI ---
+class AIGenerateRequest(BaseModel):
+    topic: str
+    n: int = 5
+    question_type: str = "single_select"
+
+
+class QuestionCandidate(BaseModel):
+    text: str
+    type: str
+    options: Optional[list[str]] = None
+    validation_status: str = "pending"
+    validation_notes: Optional[str] = None
+
+
+# --- Anonymization ---
+class AnonymizedRecordResponse(BaseModel):
+    id: int
+    response_id: int
+    generalized_fields_json: Optional[str] = None
+    risk_metric: Optional[float] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Dashboard ---
+class DashboardStats(BaseModel):
+    active_surveys: int
+    total_responses: int
+    pending_fraud_reviews: int
+    last_anonymized_run: Optional[str] = None

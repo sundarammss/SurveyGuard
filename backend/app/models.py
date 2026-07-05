@@ -1,0 +1,121 @@
+from datetime import datetime, timezone
+from sqlalchemy import (
+    Column, Integer, String, Text, Boolean, Float, DateTime,
+    ForeignKey,
+)
+from sqlalchemy.orm import relationship
+from app.database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    password_hash = Column(String(255), nullable=False)
+    role = Column(String(50), nullable=False, default="enumerator")  # 'admin' | 'enumerator'
+
+    surveys_created = relationship("Survey", back_populates="creator")
+    responses = relationship("Response", back_populates="enumerator")
+
+
+class Survey(Base):
+    __tablename__ = "surveys"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    is_active = Column(Boolean, default=True)
+
+    creator = relationship("User", back_populates="surveys_created")
+    questions = relationship("Question", back_populates="survey", cascade="all, delete-orphan", order_by="Question.order")
+    branch_rules = relationship("BranchRule", back_populates="survey", cascade="all, delete-orphan")
+    responses = relationship("Response", back_populates="survey", cascade="all, delete-orphan")
+
+
+class Question(Base):
+    __tablename__ = "questions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
+    text = Column(Text, nullable=False)
+    type = Column(String(50), nullable=False)  # 'single_select' | 'multi_select' | 'free_text'
+    options_json = Column(Text, nullable=True)
+    order = Column(Integer, nullable=False, default=0)
+    ai_generated = Column(Boolean, default=False)
+    validation_status = Column(String(50), default="valid")  # 'pending' | 'valid' | 'invalid'
+
+    survey = relationship("Survey", back_populates="questions")
+    answers = relationship("Answer", back_populates="question")
+
+
+class BranchRule(Base):
+    __tablename__ = "branch_rules"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
+    from_question_id = Column(Integer, ForeignKey("questions.id"), nullable=False)
+    condition_json = Column(Text, nullable=False)
+    to_question_id = Column(Integer, ForeignKey("questions.id"), nullable=False)
+
+    survey = relationship("Survey", back_populates="branch_rules")
+    from_question = relationship("Question", foreign_keys=[from_question_id])
+    to_question = relationship("Question", foreign_keys=[to_question_id])
+
+
+class Response(Base):
+    __tablename__ = "responses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
+    enumerator_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    submitted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    duration_seconds = Column(Float, nullable=True)
+    gps_lat = Column(Float, nullable=True)
+    gps_lng = Column(Float, nullable=True)
+
+    survey = relationship("Survey", back_populates="responses")
+    enumerator = relationship("User", back_populates="responses")
+    answers = relationship("Answer", back_populates="response", cascade="all, delete-orphan")
+    fraud_score = relationship("FraudScore", back_populates="response", uselist=False)
+    anonymized_record = relationship("AnonymizedRecord", back_populates="response", uselist=False)
+
+
+class Answer(Base):
+    __tablename__ = "answers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    response_id = Column(Integer, ForeignKey("responses.id"), nullable=False)
+    question_id = Column(Integer, ForeignKey("questions.id"), nullable=False)
+    value = Column(Text, nullable=True)
+    answer_duration_seconds = Column(Float, nullable=True)
+
+    response = relationship("Response", back_populates="answers")
+    question = relationship("Question", back_populates="answers")
+
+
+class FraudScore(Base):
+    __tablename__ = "fraud_scores"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    response_id = Column(Integer, ForeignKey("responses.id"), unique=True, nullable=False)
+    score = Column(Float, nullable=False)
+    features_json = Column(Text, nullable=True)
+    explanation = Column(Text, nullable=True)
+    status = Column(String(50), default="pending")  # 'pending' | 'reviewed' | 'confirmed_fraud' | 'dismissed'
+
+    response = relationship("Response", back_populates="fraud_score")
+
+
+class AnonymizedRecord(Base):
+    __tablename__ = "anonymized_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    response_id = Column(Integer, ForeignKey("responses.id"), nullable=False)
+    generalized_fields_json = Column(Text, nullable=True)
+    risk_metric = Column(Float, nullable=True)
+
+    response = relationship("Response", back_populates="anonymized_record")

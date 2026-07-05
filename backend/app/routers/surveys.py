@@ -1,0 +1,154 @@
+import json
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import User, Survey, Question, BranchRule
+from app.schemas import (
+    SurveyCreate, SurveyResponse, SurveyDetail,
+    QuestionCreate, QuestionResponse,
+    BranchRuleCreate, BranchRuleResponse,
+)
+from app.auth import get_current_user, require_role
+
+router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
+
+
+@router.get("/", response_model=list[SurveyResponse])
+def list_surveys(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """List surveys. Admin sees all, enumerator sees active only."""
+    if current_user.role == "admin":
+        surveys = db.query(Survey).all()
+    else:
+        surveys = db.query(Survey).filter(Survey.is_active == True).all()
+    return surveys
+
+
+@router.post("/", response_model=SurveyResponse, status_code=status.HTTP_201_CREATED)
+def create_survey(
+    body: SurveyCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Create a new survey (admin only)."""
+    survey = Survey(title=body.title, description=body.description, created_by=admin.id)
+    db.add(survey)
+    db.commit()
+    db.refresh(survey)
+    return survey
+
+
+@router.get("/{survey_id}", response_model=SurveyDetail)
+def get_survey(survey_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Get survey detail with questions and branch rules."""
+    survey = db.query(Survey).filter(Survey.id == survey_id).first()
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found")
+    return survey
+
+
+@router.post("/{survey_id}/questions", response_model=QuestionResponse, status_code=status.HTTP_201_CREATED)
+def add_question(
+    survey_id: int,
+    body: QuestionCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Add a question to a survey (admin only)."""
+    survey = db.query(Survey).filter(Survey.id == survey_id).first()
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found")
+    question = Question(
+        survey_id=survey_id,
+        text=body.text,
+        type=body.type,
+        options_json=body.options_json,
+        order=body.order,
+        ai_generated=body.ai_generated or False,
+    )
+    db.add(question)
+    db.commit()
+    db.refresh(question)
+    return question
+
+
+@router.put("/{survey_id}/questions/{question_id}", response_model=QuestionResponse)
+def update_question(
+    survey_id: int,
+    question_id: int,
+    body: QuestionCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Update a question (admin only)."""
+    question = db.query(Question).filter(
+        Question.id == question_id, Question.survey_id == survey_id
+    ).first()
+    if not question:
+        raise HTTPException(status_code=404, detail="Question not found")
+    question.text = body.text
+    question.type = body.type
+    question.options_json = body.options_json
+    question.order = body.order
+    question.ai_generated = body.ai_generated or False
+    db.commit()
+    db.refresh(question)
+    return question
+
+
+@router.delete("/{survey_id}/questions/{question_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_question(
+    survey_id: int,
+    question_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Delete a question (admin only)."""
+    question = db.query(Question).filter(
+        Question.id == question_id, Question.survey_id == survey_id
+    ).first()
+    if not question:
+        raise HTTPException(status_code=404, detail="Question not found")
+    db.delete(question)
+    db.commit()
+
+
+@router.post("/{survey_id}/branch-rules", response_model=list[BranchRuleResponse])
+def save_branch_rules(
+    survey_id: int,
+    rules: list[BranchRuleCreate],
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Replace all branch rules for a survey (admin only)."""
+    survey = db.query(Survey).filter(Survey.id == survey_id).first()
+    if not survey:
+        raise HTTPException(status_code=404, detail="Survey not found")
+    # Delete existing rules
+    db.query(BranchRule).filter(BranchRule.survey_id == survey_id).delete()
+    # Insert new rules
+    new_rules = []
+    for rule in rules:
+        br = BranchRule(
+            survey_id=survey_id,
+            from_question_id=rule.from_question_id,
+            condition_json=json.dumps(rule.condition_json),
+            to_question_id=rule.to_question_id,
+        )
+        db.add(br)
+        new_rules.append(br)
+    db.commit()
+    for r in new_rules:
+        db.refresh(r)
+    return new_rules
+
+
+@router.get("/{survey_id}/branch-rules", response_model=list[BranchRuleResponse])
+def get_branch_rules(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get branch rules for a survey."""
+    rules = db.query(BranchRule).filter(BranchRule.survey_id == survey_id).all()
+    return rules
