@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Text, Boolean, Float, DateTime,
-    ForeignKey,
+    ForeignKey, UniqueConstraint, Index,
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
+
+from app.models.dataset import UploadedDataset, UploadedDatasetRow, DatasetColumnMapping
 
 
 class User(Base):
@@ -49,7 +51,7 @@ class Question(Base):
     validation_status = Column(String(50), default="valid")  # 'pending' | 'valid' | 'invalid'
 
     survey = relationship("Survey", back_populates="questions")
-    answers = relationship("Answer", back_populates="question")
+    answers = relationship("Answer", back_populates="question", cascade="all, delete-orphan")
 
 
 class BranchRule(Base):
@@ -119,3 +121,58 @@ class AnonymizedRecord(Base):
     risk_metric = Column(Float, nullable=True)
 
     response = relationship("Response", back_populates="anonymized_record")
+
+
+class AnonymizationRun(Base):
+    """Tracks a single Celery-based anonymization job for a survey or dataset."""
+    __tablename__ = "anonymization_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=True)
+    source_type = Column(
+        String(50), nullable=False, default="survey_response"
+    )  # 'survey_response' | 'uploaded_dataset'
+    dataset_id = Column(Integer, ForeignKey("uploaded_datasets.id"), nullable=True)
+    status = Column(
+        String(50), nullable=False, default="queued"
+    )  # queued | running | completed | failed
+    k_threshold = Column(Integer, nullable=False, default=3)
+    l_diversity_threshold = Column(Integer, nullable=True)
+    progress_pct = Column(Float, nullable=False, default=0.0)
+    total_records = Column(Integer, nullable=True)
+    processed_records = Column(Integer, nullable=False, default=0)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    survey = relationship("Survey")
+    dataset = relationship("UploadedDataset")
+    creator = relationship("User")
+    anonymized_responses = relationship(
+        "AnonymizedResponse", back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class AnonymizedResponse(Base):
+    """Stores the generalized + PII-redacted payload for a single survey response or dataset row."""
+    __tablename__ = "anonymized_responses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(Integer, ForeignKey("anonymization_runs.id"), nullable=False)
+    original_response_id = Column(Integer, ForeignKey("responses.id"), nullable=True)
+    # JSON string of generalized fields + redacted free-text answers
+    anonymized_payload = Column(Text, nullable=False)
+    # SHA-256 of quasi-identifier values — used for k-anonymity grouping
+    equivalence_class_key = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id", "original_response_id", name="uq_run_response"
+        ),
+    )
+
+    run = relationship("AnonymizationRun", back_populates="anonymized_responses")
+    original_response = relationship("Response")

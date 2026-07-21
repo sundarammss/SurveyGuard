@@ -1,13 +1,10 @@
-import { createFileRoute, Outlet } from '@tanstack/react-router'
+import { createFileRoute, Outlet, Navigate } from '@tanstack/react-router'
 import { Sidebar } from '@/components/layout/Sidebar'
+import { SidebarProvider, useSidebar } from '@/components/layout/SidebarContext'
 import { useCurrentUser } from '@/lib/queries'
 
 export const Route = createFileRoute('/admin')({
   component: AdminLayout,
-  beforeLoad: async () => {
-    // If we wanted to check auth strictly before load, we could pass a query client here.
-    // For simplicity, we handle redirect in the component or via a router context.
-  },
 })
 
 function AdminLayout() {
@@ -17,21 +14,33 @@ function AdminLayout() {
     return <div className="min-h-screen bg-[var(--color-bg-primary)]" />
   }
 
-  // Redirect to login if not authenticated or not admin
+  // Redirect to login if not authenticated or not admin/organization
   if (!user) {
-    window.location.href = '/login'
-    return null
+    return <Navigate to="/login" />
   }
   
-  if (user.role !== 'admin') {
-    window.location.href = '/enumerator'
-    return null
+  if (user.role !== 'admin' && user.role !== 'organization') {
+    return <Navigate to="/enumerator" />
   }
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg-primary)] flex">
+    <SidebarProvider>
+      <AdminLayoutContent />
+    </SidebarProvider>
+  )
+}
+
+function AdminLayoutContent() {
+  const { isCollapsed } = useSidebar()
+
+  return (
+    <div className="min-h-screen bg-[var(--color-bg-primary)] flex overflow-x-hidden">
       <Sidebar />
-      <main className="flex-1 ml-64 min-h-screen">
+      <main
+        className={`flex-1 ${
+          isCollapsed ? 'ml-20' : 'ml-64'
+        } min-h-screen transition-all duration-300 min-w-0 overflow-x-hidden`}
+      >
         <Outlet />
       </main>
     </div>

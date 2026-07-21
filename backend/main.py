@@ -5,7 +5,7 @@ import uvicorn
 
 from app.config import get_settings
 from app.database import engine, Base
-from app.routers import auth, surveys, ai, responses, fraud, anonymization, analytics
+from app.routers import auth, surveys, ai, responses, fraud, anonymization, analytics, datasets
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -32,6 +32,8 @@ app.include_router(responses.router)
 app.include_router(fraud.router)
 app.include_router(anonymization.router)
 app.include_router(analytics.router)
+app.include_router(datasets.router)
+app.include_router(datasets.alias_router)
 
 @app.get("/")
 def read_root():

@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Navigate } from '@tanstack/react-router'
 import { useCurrentUser } from '@/lib/queries'
 
 export const Route = createFileRoute('/')({
@@ -15,14 +15,13 @@ function Index() {
   // Handle manual redirect since we can't easily use router redirect in a simple component 
   // without suspense/loaders setup perfectly.
   if (!user) {
-    window.location.href = '/login'
-    return null
+    return <Navigate to="/login" />
   }
   
-  if (user.role === 'admin') {
-    window.location.href = '/admin'
+  if (user.role === 'admin' || user.role === 'organization') {
+    return <Navigate to="/admin" />
   } else {
-    window.location.href = '/enumerator'
+    return <Navigate to="/enumerator" />
   }
 
   return null

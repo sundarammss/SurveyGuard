@@ -10,16 +10,22 @@ import type {
   BranchRuleInput,
   ResponseSubmissionInput,
   SurveyResponse,
+  ResponseDetail,
   FraudScore,
-  FraudSummary,
+  FraudSummaryItem,
   AIGenerateInput,
   AIQuestionCandidate,
   AnonymizedRecord,
-  AnonymizeDiff,
   DashboardStats,
   ResponsesOverTime,
   AnswerDistribution,
   FraudDistributionItem,
+  AnonymizationRun,
+  AnonymizationRunCreateInput,
+  AnonymizationResults,
+  UploadedDataset,
+  DatasetUploadResponse,
+  DatasetColumnMappingItem,
 } from './schemas';
 
 // =======================================
@@ -51,6 +57,7 @@ export function useLogout() {
     mutationFn: () => api.post('/api/auth/logout'),
     onSuccess: () => {
       qc.clear();
+      window.location.href = '/login';
     },
   });
 }
@@ -61,7 +68,7 @@ export function useLogout() {
 export function useSurveys() {
   return useQuery<Survey[]>({
     queryKey: ['surveys'],
-    queryFn: () => api.get('/api/surveys'),
+    queryFn: () => api.get('/api/surveys/'),
   });
 }
 
@@ -77,7 +84,7 @@ export function useCreateSurvey() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: SurveyCreateInput) =>
-      api.post<Survey>('/api/surveys', data),
+      api.post<Survey>('/api/surveys/', data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['surveys'] });
     },
@@ -95,8 +102,9 @@ export function useBranchRules(surveyId: number) {
 export function useSaveBranchRules(surveyId: number) {
   const qc = useQueryClient();
   return useMutation({
+    // Backend accepts POST with a list of BranchRuleCreate
     mutationFn: (rules: BranchRuleInput[]) =>
-      api.put<BranchRule[]>(`/api/surveys/${surveyId}/branch-rules`, rules),
+      api.post<BranchRule[]>(`/api/surveys/${surveyId}/branch-rules`, rules),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['surveys', surveyId] });
     },
@@ -120,8 +128,9 @@ export function useAddQuestion(surveyId: number) {
 export function useUpdateQuestion(surveyId: number) {
   const qc = useQueryClient();
   return useMutation({
+    // Backend uses PUT, not PATCH
     mutationFn: ({ questionId, data }: { questionId: number; data: Partial<QuestionCreateInput> }) =>
-      api.patch<Question>(`/api/surveys/${surveyId}/questions/${questionId}`, data),
+      api.put<Question>(`/api/surveys/${surveyId}/questions/${questionId}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['surveys', surveyId] });
     },
@@ -153,7 +162,7 @@ export function useSubmitResponse(surveyId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: ResponseSubmissionInput) =>
-      api.post(`/api/surveys/${surveyId}/responses`, data),
+      api.post<SurveyResponse>(`/api/surveys/${surveyId}/responses`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['surveys', surveyId, 'responses'] });
     },
@@ -169,7 +178,7 @@ export function useSurveyResponses(surveyId: number) {
 }
 
 export function useResponseDetail(responseId: number) {
-  return useQuery<SurveyResponse>({
+  return useQuery<ResponseDetail>({
     queryKey: ['responses', responseId],
     queryFn: () => api.get(`/api/responses/${responseId}`),
     enabled: !!responseId,
@@ -226,8 +235,9 @@ export function useUpdateFraudStatus(scoreId: number) {
   });
 }
 
+// Returns [{enumerator_name: string, scores: number[]}]
 export function useFraudSummary() {
-  return useQuery<FraudSummary>({
+  return useQuery<FraudSummaryItem[]>({
     queryKey: ['fraud', 'summary'],
     queryFn: () => api.get('/api/fraud/summary'),
   });
@@ -237,9 +247,10 @@ export function useFraudSummary() {
 // Anonymization
 // =======================================
 export function useRawResponses(surveyId: number) {
-  return useQuery<SurveyResponse[]>({
+  // Correct backend URL is /api/surveys/{id}/raw (not /responses/raw)
+  return useQuery({
     queryKey: ['surveys', surveyId, 'raw'],
-    queryFn: () => api.get(`/api/surveys/${surveyId}/responses/raw`),
+    queryFn: () => api.get(`/api/surveys/${surveyId}/raw`),
     enabled: !!surveyId,
   });
 }
@@ -262,11 +273,76 @@ export function useGenerateAnonymized(surveyId: number) {
   });
 }
 
-export function useAnonymizeDiff(surveyId: number) {
-  return useQuery<AnonymizeDiff[]>({
-    queryKey: ['surveys', surveyId, 'anonymize', 'diff'],
-    queryFn: () => api.get(`/api/surveys/${surveyId}/anonymize/diff`),
+// ── New Celery-based anonymization pipeline ──────────────────────────────────
+
+export function useStartAnonymizationRun(surveyId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { k_threshold: number; l_diversity_threshold?: number | null }) =>
+      api.post<AnonymizationRun>(`/api/surveys/${surveyId}/anonymization-runs`, data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['surveys', surveyId, 'anonymization-runs'] });
+      qc.invalidateQueries({ queryKey: ['anonymization-runs'] });
+    },
+  });
+}
+
+export function useAnonymizationRun(runId: number | null) {
+  return useQuery<AnonymizationRun>({
+    queryKey: ['anonymization-runs', runId],
+    queryFn: () => api.get(`/api/anonymization-runs/${runId}`),
+    enabled: !!runId,
+    // Poll every 2 s while run is in-flight; stop once terminal
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (status === 'completed' || status === 'failed') return false;
+      return 2000;
+    },
+  });
+}
+
+export function useAnonymizationResults(runId: number | null, page: number) {
+  return useQuery<AnonymizationResults>({
+    queryKey: ['anonymization-runs', runId, 'results', page],
+    queryFn: () =>
+      api.get(`/api/anonymization-runs/${runId}/results?page=${page}&page_size=50`),
+    enabled: !!runId,
+  });
+}
+
+export function useSurveyAnonymizationRuns(surveyId: number) {
+  return useQuery<AnonymizationRun[]>({
+    queryKey: ['surveys', surveyId, 'anonymization-runs'],
+    queryFn: () => api.get(`/api/surveys/${surveyId}/anonymization-runs`),
     enabled: !!surveyId,
+  });
+}
+
+export function useLatestAnonymizationRun(surveyId: number) {
+  return useQuery<AnonymizationRun>({
+    queryKey: ['surveys', surveyId, 'anonymization-runs', 'latest'],
+    queryFn: () => api.get(`/api/surveys/${surveyId}/anonymization-runs/latest`),
+    enabled: !!surveyId,
+    retry: false,
+  });
+}
+
+export function useAllAnonymizationRuns(status?: string) {
+  return useQuery<AnonymizationRun[]>({
+    queryKey: ['anonymization-runs', 'all', status],
+    queryFn: () => {
+      const qs = status ? `?status=${status}` : '';
+      return api.get(`/api/anonymization-runs${qs}`);
+    },
+    refetchInterval: 3000, // Poll every 3s for background notification panel
+  });
+}
+
+export function useRedisQueueInspector() {
+  return useQuery({
+    queryKey: ['anonymization-runs', 'redis-queue'],
+    queryFn: () => api.get<any>('/api/anonymization-runs/redis-queue'),
+    refetchInterval: 3000,
   });
 }
 
@@ -308,3 +384,80 @@ export function useFraudDistribution(surveyId?: number) {
     },
   });
 }
+
+// =======================================
+// Datasets (External CSV/Excel Upload)
+// =======================================
+
+export function useDatasets(page = 1, pageSize = 20) {
+  return useQuery<{ total: number; page: number; page_size: number; items: UploadedDataset[] }>({
+    queryKey: ['datasets', page, pageSize],
+    queryFn: () => api.get(`/api/datasets?page=${page}&page_size=${pageSize}`),
+  });
+}
+
+export function useDataset(id: number) {
+  return useQuery<UploadedDataset>({
+    queryKey: ['datasets', id],
+    queryFn: () => api.get(`/api/datasets/${id}`),
+    enabled: !!id,
+  });
+}
+
+export function useUploadDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/datasets/upload', {
+        method: 'POST',
+        body: formData,
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
+        throw new Error(err.detail || 'Upload failed');
+      }
+      return res.json() as Promise<DatasetUploadResponse>;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['datasets'] });
+    },
+  });
+}
+
+export function useSaveDatasetMapping(datasetId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mappings: DatasetColumnMappingItem[]) =>
+      api.post(`/api/datasets/${datasetId}/mapping`, { mappings }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['datasets'] });
+      qc.invalidateQueries({ queryKey: ['datasets', datasetId] });
+    },
+  });
+}
+
+export function useStartDatasetAnonymizationRun(datasetId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: AnonymizationRunCreateInput) =>
+      api.post<AnonymizationRun>(`/api/datasets/${datasetId}/anonymization-runs`, data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['datasets'] });
+      qc.invalidateQueries({ queryKey: ['anonymization-runs'] });
+    },
+  });
+}
+
+export function usePurgeDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (datasetId: number) => api.delete(`/api/datasets/${datasetId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['datasets'] });
+    },
+  });
+}
+

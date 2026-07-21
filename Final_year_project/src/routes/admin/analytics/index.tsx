@@ -8,6 +8,7 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { ResponsesOverTime } from '@/components/charts/ResponsesOverTime'
 import { AnswerDistribution } from '@/components/charts/AnswerDistribution'
 import { useSurveys, useResponsesOverTime, useAnswerDistribution, useSurvey } from '@/lib/queries'
+import { useEffect } from 'react'
 
 export const Route = createFileRoute('/admin/analytics/')({
   component: AnalyticsDashboard,
@@ -28,9 +29,11 @@ function AnalyticsDashboard() {
   const { data: distData, isLoading: isDistLoading } = useAnswerDistribution(surveyId || 0, questionId || 0)
 
   // Automatically select first question when survey changes
-  if (surveyDetails?.questions && surveyDetails.questions.length > 0 && !selectedQuestion) {
-    setSelectedQuestion(surveyDetails.questions[0].id.toString())
-  }
+  useEffect(() => {
+    if (surveyDetails?.questions && surveyDetails.questions.length > 0 && !selectedQuestion) {
+      setSelectedQuestion(surveyDetails.questions[0].id.toString())
+    }
+  }, [surveyDetails, selectedQuestion])
 
   return (
     <>

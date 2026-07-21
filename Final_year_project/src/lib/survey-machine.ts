@@ -1,4 +1,4 @@
-import { setup, assign } from 'xstate'
+import { setup, assign, enqueueActions } from 'xstate'
 import type { Question, BranchRule } from './schemas'
 
 export interface SurveyContext {
@@ -10,25 +10,25 @@ export interface SurveyContext {
 export type SurveyEvent = 
   | { type: 'ANSWER'; questionId: number; value: string }
   | { type: 'NEXT'; currentQuestionId: number }
-  | { type: 'PREVIOUS'; targetQuestionId: number }
 
 export function createSurveyMachine(
   questions: Question[],
   branchRules: BranchRule[],
   onComplete: (answers: Record<number, string>, timings: Record<number, number>) => void
 ) {
-  // Sort questions by order
   const sortedQuestions = [...questions].sort((a, b) => a.order - b.order)
+  const questionIds = new Set(questions.map(q => q.id))
+
+  const validRules = branchRules.filter(
+    r => questionIds.has(r.from_question_id) && questionIds.has(r.to_question_id)
+  )
   
-  // Build state definitions dynamically
   const states: Record<string, any> = {}
   
   sortedQuestions.forEach((q, index) => {
     const isLast = index === sortedQuestions.length - 1
     const nextQuestion = isLast ? null : sortedQuestions[index + 1]
-    
-    // Find branch rules for this question
-    const rules = branchRules.filter(r => r.from_question_id === q.id)
+    const rules = validRules.filter(r => r.from_question_id === q.id)
     
     states[`q_${q.id}`] = {
       entry: assign({
@@ -50,9 +50,23 @@ export function createSurveyMachine(
           })
         },
         NEXT: [
-          // First check branch rules
           ...rules.map(rule => {
-            const condition = rule.condition_json as any
+            let condition: any = null
+            try {
+              condition = typeof rule.condition_json === 'string'
+                ? JSON.parse(rule.condition_json)
+                : rule.condition_json
+            } catch (e) {
+              console.error('Failed to parse condition_json:', e)
+            }
+
+            if (!condition) {
+              return {
+                target: nextQuestion ? `q_${nextQuestion.id}` : 'completed',
+                guard: () => false
+              }
+            }
+
             return {
               target: `q_${rule.to_question_id}`,
               guard: ({ context }: any) => {
@@ -78,7 +92,6 @@ export function createSurveyMachine(
               })
             }
           }),
-          // Default transition to next question in order
           {
             target: nextQuestion ? `q_${nextQuestion.id}` : 'completed',
             actions: assign({
@@ -92,29 +105,16 @@ export function createSurveyMachine(
               }
             })
           }
-        ],
-        PREVIOUS: {
-          target: ({ event }: any) => `q_${event.targetQuestionId}`,
-          actions: assign({
-            perQuestionTimings: ({ context }) => {
-              const startTime = context.questionStartTimes[q.id] || Date.now()
-              const duration = (Date.now() - startTime) / 1000
-              return {
-                ...context.perQuestionTimings,
-                [q.id]: (context.perQuestionTimings[q.id] || 0) + duration
-              }
-            }
-          })
-        }
+        ]
       }
     }
   })
   
   states['completed'] = {
     type: 'final',
-    entry: ({ context }: any) => {
+    entry: enqueueActions(({ context }) => {
       onComplete(context.currentAnswers, context.perQuestionTimings)
-    }
+    })
   }
 
   const machine = setup({

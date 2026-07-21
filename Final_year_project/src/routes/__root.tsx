@@ -1,6 +1,6 @@
 import { createRootRoute, Outlet } from '@tanstack/react-router'
-
 import { useCurrentUser } from '@/lib/queries'
+import { ToastProvider } from '@/components/ui/Toast'
 
 export const Route = createRootRoute({
   component: RootComponent,
@@ -11,8 +11,10 @@ function RootComponent() {
   useCurrentUser()
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] font-sans antialiased">
-      <Outlet />
-    </div>
+    <ToastProvider>
+      <div className="min-h-screen bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] font-sans antialiased">
+        <Outlet />
+      </div>
+    </ToastProvider>
   )
 }

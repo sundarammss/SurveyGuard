@@ -34,7 +34,7 @@ def list_fraud_scores(
     status_filter: Optional[str] = Query(None, alias="status"),
     min_score: Optional[float] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """List fraud scores with optional filters."""
     query = (
@@ -120,7 +120,7 @@ def update_fraud_status(
 @router.get("/summary")
 def fraud_summary(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Aggregated fraud data for charts — per-enumerator score distribution."""
     rows = (

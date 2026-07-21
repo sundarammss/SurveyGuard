@@ -4,7 +4,7 @@ import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/Button'
 import { Table } from '@/components/ui/Table'
 import { Badge } from '@/components/ui/Badge'
-import { Plus } from 'lucide-react'
+import { Plus, Lock } from 'lucide-react'
 import { useSurveys } from '@/lib/queries'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 
@@ -48,9 +48,17 @@ function SurveyList() {
               status: <Badge variant={(s as any).is_active ? 'success' : 'neutral'}>{(s as any).is_active ? 'Active' : 'Draft'}</Badge>,
               created: new Date(s.created_at).toLocaleDateString(),
               actions: (
-                <Link to="/admin/surveys/$surveyId" params={{ surveyId: s.id.toString() }}>
-                  <Button variant="ghost" size="sm">View / Edit</Button>
-                </Link>
+                <div className="flex items-center space-x-2 justify-end">
+                  <Link to="/admin/surveys/$surveyId" params={{ surveyId: s.id.toString() }}>
+                    <Button variant="ghost" size="sm">View / Edit</Button>
+                  </Link>
+                  <Link to="/admin/anonymization/$surveyId" params={{ surveyId: s.id.toString() }}>
+                    <Button variant="secondary" size="sm">
+                      <Lock className="w-3.5 h-3.5 mr-1" />
+                      Anonymize
+                    </Button>
+                  </Link>
+                </div>
               )
             }))}
           />

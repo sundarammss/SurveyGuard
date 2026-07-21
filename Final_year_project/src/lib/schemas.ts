@@ -8,12 +8,12 @@ export const loginSchema = z.object({
 export type LoginInput = z.infer<typeof loginSchema>;
 
 // --- User ---
+// Backend returns: { id, name, email, role }
 export const userSchema = z.object({
   id: z.number(),
+  name: z.string(),
   email: z.string(),
-  role: z.enum(['admin', 'enumerator']),
-  full_name: z.string().optional(),
-  region: z.string().optional(),
+  role: z.enum(['admin', 'enumerator', 'organization']),
 });
 export type User = z.infer<typeof userSchema>;
 
@@ -27,12 +27,11 @@ export type SurveyCreateInput = z.infer<typeof surveyCreateSchema>;
 export const surveySchema = z.object({
   id: z.number(),
   title: z.string(),
-  description: z.string(),
+  description: z.string().nullable().optional(),
   created_by: z.number(),
   created_at: z.string(),
-  updated_at: z.string().optional(),
-  is_active: z.boolean().optional(),
-  branch_rules: z.array(z.any()).optional(),
+  is_active: z.boolean(),
+  branch_rules: z.array(z.lazy(() => branchRuleResponseSchema)).optional(),
   questions: z.array(z.lazy(() => questionSchema)).optional(),
 });
 export type Survey = z.infer<typeof surveySchema>;
@@ -41,18 +40,22 @@ export type Survey = z.infer<typeof surveySchema>;
 export const questionCreateSchema = z.object({
   text: z.string().min(10, 'Question must be at least 10 characters'),
   type: z.enum(['single_select', 'multi_select', 'free_text']),
-  options: z.array(z.string()).optional(),
+  options_json: z.string().nullable().optional(),
   order: z.number().int().min(0, 'Order must be non-negative'),
+  ai_generated: z.boolean().optional(),
 });
 export type QuestionCreateInput = z.infer<typeof questionCreateSchema>;
 
+// Matches backend QuestionResponse exactly
 export const questionSchema = z.object({
   id: z.number(),
   survey_id: z.number(),
   text: z.string(),
   type: z.enum(['single_select', 'multi_select', 'free_text']),
-  options: z.array(z.string()).nullable().optional(),
+  options_json: z.string().nullable().optional(),
   order: z.number(),
+  ai_generated: z.boolean(),
+  validation_status: z.string(),
 });
 export type Question = z.infer<typeof questionSchema>;
 
@@ -64,63 +67,69 @@ export const branchConditionSchema = z.object({
 });
 export type BranchCondition = z.infer<typeof branchConditionSchema>;
 
-export const branchRuleSchema = z.object({
-  from_question_id: z.number(),
-  condition: branchConditionSchema,
-  to_question_id: z.number(),
-});
-export type BranchRuleInput = z.infer<typeof branchRuleSchema>;
-
+// condition_json is stored as a JSON string in the backend DB
 export const branchRuleResponseSchema = z.object({
   id: z.number(),
   survey_id: z.number(),
   from_question_id: z.number(),
-  condition_json: branchConditionSchema,
+  condition_json: z.string(), // raw JSON string from backend
   to_question_id: z.number(),
 });
 export type BranchRuleResponse = z.infer<typeof branchRuleResponseSchema>;
 export type BranchRule = z.infer<typeof branchRuleResponseSchema>;
 
-// --- Answers & Responses ---
-export const answerSchema = z.object({
-  question_id: z.number(),
-  value: z.union([z.string(), z.array(z.string())]),
+// For creating branch rules, we send a condition dict
+export const branchRuleCreateSchema = z.object({
+  from_question_id: z.number(),
+  condition_json: branchConditionSchema,
+  to_question_id: z.number(),
 });
-export type AnswerInput = z.infer<typeof answerSchema>;
+export type BranchRuleInput = z.infer<typeof branchRuleCreateSchema>;
+
+// --- Answers & Responses ---
+export const answerSubmissionSchema = z.object({
+  question_id: z.number(),
+  value: z.string(),
+  answer_duration_seconds: z.number().default(0),
+});
+export type AnswerSubmission = z.infer<typeof answerSubmissionSchema>;
 
 export const responseSubmissionSchema = z.object({
-  answers: z.array(answerSchema),
-  paradata: z.object({
-    total_duration_seconds: z.number(),
-    per_question_timings: z.record(z.string(), z.number()),
-    gps_latitude: z.number(),
-    gps_longitude: z.number(),
-  }),
+  duration_seconds: z.number(),
+  gps_lat: z.number(),
+  gps_lng: z.number(),
+  answers: z.array(answerSubmissionSchema),
 });
 export type ResponseSubmissionInput = z.infer<typeof responseSubmissionSchema>;
 
+// Matches backend ResponseResponse
 export const surveyResponseSchema = z.object({
   id: z.number(),
   survey_id: z.number(),
   enumerator_id: z.number(),
   submitted_at: z.string(),
-  answers: z.array(
-    z.object({
-      id: z.number(),
-      question_id: z.number(),
-      value: z.union([z.string(), z.array(z.string())]),
-    })
-  ),
-  paradata: z
-    .object({
-      total_duration_seconds: z.number().optional(),
-      per_question_timings: z.record(z.string(), z.number()).optional(),
-      gps_latitude: z.number().optional(),
-      gps_longitude: z.number().optional(),
-    })
-    .optional(),
+  duration_seconds: z.number().nullable().optional(),
+  gps_lat: z.number().nullable().optional(),
+  gps_lng: z.number().nullable().optional(),
+  enumerator_name: z.string().nullable().optional(),
 });
 export type SurveyResponse = z.infer<typeof surveyResponseSchema>;
+
+export const answerResponseSchema = z.object({
+  id: z.number(),
+  response_id: z.number(),
+  question_id: z.number(),
+  value: z.string().nullable().optional(),
+  answer_duration_seconds: z.number().nullable().optional(),
+  question_text: z.string().nullable().optional(),
+});
+export type AnswerResponse = z.infer<typeof answerResponseSchema>;
+
+export const responseDetailSchema = surveyResponseSchema.extend({
+  answers: z.array(answerResponseSchema),
+});
+export type ResponseDetail = z.infer<typeof responseDetailSchema>;
+
 
 // --- AI ---
 export const aiGenerateSchema = z.object({
@@ -134,66 +143,48 @@ export const aiQuestionCandidateSchema = z.object({
   text: z.string(),
   type: z.string(),
   options: z.array(z.string()).optional(),
-  quality_score: z.number().optional(),
-  passed: z.boolean().optional(),
+  validation_status: z.string().optional(),
+  validation_notes: z.string().optional(),
 });
 export type AIQuestionCandidate = z.infer<typeof aiQuestionCandidateSchema>;
 
 // --- Fraud ---
+// Matches backend FraudScoreResponse exactly
 export const fraudScoreSchema = z.object({
   id: z.number(),
   response_id: z.number(),
-  survey_id: z.number(),
-  enumerator_id: z.number(),
-  enumerator_name: z.string().optional(),
-  enumerator_email: z.string().optional(),
-  survey_title: z.string().optional(),
   score: z.number(),
-  feature_time: z.number().optional(),
-  feature_gps: z.number().optional(),
-  feature_straightlining: z.number().optional(),
-  feature_outlier: z.number().optional(),
-  feature_velocity: z.number().optional(),
-  features_json: z.string().optional(),
-  explanation: z.string().optional(),
+  features_json: z.string().nullable().optional(),
+  explanation: z.string().nullable().optional(),
   status: z.enum(['pending', 'reviewed', 'confirmed_fraud', 'dismissed']),
-  scored_at: z.string(),
+  enumerator_name: z.string().nullable().optional(),
+  survey_title: z.string().nullable().optional(),
 });
 export type FraudScore = z.infer<typeof fraudScoreSchema>;
 
-export const fraudSummarySchema = z.object({
-  total_scored: z.number(),
-  pending_review: z.number(),
-  confirmed_fraud: z.number(),
-  dismissed: z.number(),
-  avg_score: z.number(),
+// Backend /api/fraud/summary returns [{enumerator_name, scores}]
+export const fraudSummaryItemSchema = z.object({
+  enumerator_name: z.string(),
+  scores: z.array(z.number()),
 });
-export type FraudSummary = z.infer<typeof fraudSummarySchema>;
+export type FraudSummaryItem = z.infer<typeof fraudSummaryItemSchema>;
 
 // --- Anonymization ---
 export const anonymizedRecordSchema = z.object({
   id: z.number(),
-  original_response_id: z.number().optional(),
-  generalized_data: z.record(z.string(), z.unknown()),
-  k_group_size: z.number().optional(),
+  response_id: z.number(),
+  generalized_fields_json: z.string().nullable().optional(),
+  risk_metric: z.number().nullable().optional(),
 });
 export type AnonymizedRecord = z.infer<typeof anonymizedRecordSchema>;
 
-export const anonymizeDiffSchema = z.object({
-  response_id: z.number(),
-  field: z.string(),
-  original: z.string(),
-  anonymized: z.string(),
-  action: z.enum(['generalized', 'suppressed', 'unchanged']),
-});
-export type AnonymizeDiff = z.infer<typeof anonymizeDiffSchema>;
-
 // --- Analytics ---
+// Matches backend DashboardStats exactly
 export const dashboardStatsSchema = z.object({
   active_surveys: z.number(),
   total_responses: z.number(),
-  pending_reviews: z.number(),
-  last_anonymized_at: z.string().nullable(),
+  pending_fraud_reviews: z.number(),
+  last_anonymized_run: z.string().nullable().optional(),
 });
 export type DashboardStats = z.infer<typeof dashboardStatsSchema>;
 
@@ -210,8 +201,89 @@ export const answerDistributionSchema = z.object({
 export type AnswerDistribution = z.infer<typeof answerDistributionSchema>;
 
 export const fraudDistributionSchema = z.object({
-  enumerator: z.string(),
-  score: z.number(),
-  survey_title: z.string().optional(),
+  enumerator_name: z.string(),
+  scores: z.array(z.number()),
 });
 export type FraudDistributionItem = z.infer<typeof fraudDistributionSchema>;
+
+// --- Anonymization Pipeline (Celery-based) ---
+
+export const anonymizationRunSchema = z.object({
+  id: z.number(),
+  survey_id: z.number().nullable().optional(),
+  source_type: z.enum(['survey_response', 'uploaded_dataset']).optional(),
+  dataset_id: z.number().nullable().optional(),
+  status: z.enum(['queued', 'running', 'completed', 'failed']),
+  k_threshold: z.number(),
+  l_diversity_threshold: z.number().nullable().optional(),
+  progress_pct: z.number(),
+  total_records: z.number().nullable().optional(),
+  processed_records: z.number(),
+  error_message: z.string().nullable().optional(),
+});
+export type AnonymizationRun = z.infer<typeof anonymizationRunSchema>;
+
+export const anonymizationRunCreateSchema = z.object({
+  k_threshold: z.number().int().min(2, 'k must be at least 2'),
+  l_diversity_threshold: z.number().int().min(2).nullable().optional(),
+});
+export type AnonymizationRunCreateInput = z.infer<typeof anonymizationRunCreateSchema>;
+
+export const anonymizedResponseItemSchema = z.object({
+  id: z.number(),
+  run_id: z.number(),
+  original_response_id: z.number().nullable().optional(),
+  anonymized_payload: z.record(z.string(), z.unknown()),
+  equivalence_class_key: z.string(),
+});
+export type AnonymizedResponseItem = z.infer<typeof anonymizedResponseItemSchema>;
+
+export const anonymizationResultsSchema = z.object({
+  run_id: z.number(),
+  total: z.number(),
+  page: z.number(),
+  page_size: z.number(),
+  redaction_failed_count: z.number(),
+  items: z.array(anonymizedResponseItemSchema),
+});
+export type AnonymizationResults = z.infer<typeof anonymizationResultsSchema>;
+
+// --- External Uploaded Datasets ---
+
+export type DatasetRole =
+  | 'direct_identifier'
+  | 'quasi_identifier'
+  | 'sensitive'
+  | 'free_text'
+  | 'gps_lat'
+  | 'gps_lon'
+  | 'date'
+  | 'duration_seconds'
+  | 'ignore';
+
+export interface DatasetColumnMappingItem {
+  column_name: string;
+  role: DatasetRole;
+}
+
+export interface UploadedDataset {
+  id: number;
+  filename: string;
+  uploaded_by: number;
+  row_count: number;
+  column_names: string[];
+  status: 'pending_mapping' | 'ready' | 'purged';
+  created_at: string;
+  purged_at?: string | null;
+  mappings?: DatasetColumnMappingItem[];
+}
+
+export interface DatasetUploadResponse {
+  dataset_id: number;
+  filename: string;
+  row_count: number;
+  column_names: string[];
+  preview_rows: Record<string, unknown>[];
+  status: 'pending_mapping' | 'ready' | 'purged';
+}
+

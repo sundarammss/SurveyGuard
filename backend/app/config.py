@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = Field(default="", alias="GEMINI_API_KEY")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    # Celery / Redis
+    REDIS_URL: str = "redis://localhost:6379/0"
+    # Presidio containers (called over HTTP — containers started separately)
+    PRESIDIO_ANALYZER_URL: str = "http://localhost:5002"
+    PRESIDIO_ANONYMIZER_URL: str = "http://localhost:5001"
 
     model_config = {"env_file": ".env", "populate_by_name": True}
 

@@ -10,6 +10,7 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 
 import { FraudDistribution } from '@/components/charts/FraudDistribution'
 import { useSurveys, useFraudScores, useTriggerScoring, useFraudSummary } from '@/lib/queries'
+import type { FraudSummaryItem } from '@/lib/schemas'
 
 export const Route = createFileRoute('/admin/fraud/')({
   component: FraudDashboard,
@@ -56,8 +57,8 @@ function FraudDashboard() {
         <div className="space-y-6">
           <Card className="p-6">
             <h3 className="text-lg font-semibold mb-4">Suspicion Score Distribution</h3>
-            {summary && ((summary as unknown) as any[]).length > 0 ? (
-              <FraudDistribution data={summary as any} />
+            {summary && summary.length > 0 ? (
+              <FraudDistribution data={summary as FraudSummaryItem[]} />
             ) : (
               <div className="h-[300px] flex items-center justify-center text-[var(--color-text-muted)] border border-dashed border-[var(--color-border)] rounded-xl">
                 No scoring data available
@@ -81,8 +82,8 @@ function FraudDashboard() {
                 ]}
                 data={(scores || []).map(s => ({
                   id: s.id,
-                  enumerator: (s as any).enumerator_name || `ID: ${s.enumerator_id}`,
-                  survey: (s as any).survey_title || `ID: ${s.survey_id}`,
+                  enumerator: (s as any).enumerator_name || 'Unknown',
+                  survey: (s as any).survey_title || 'Unknown',
                   score: (
                     <div className="flex items-center space-x-2">
                       <span className="font-mono text-sm">{s.score.toFixed(2)}</span>

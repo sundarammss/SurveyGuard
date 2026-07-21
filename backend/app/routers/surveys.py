@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User, Survey, Question, BranchRule
+from app.models import User, Survey, Question, BranchRule, Answer
 from app.schemas import (
     SurveyCreate, SurveyResponse, SurveyDetail,
     QuestionCreate, QuestionResponse,
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
 @router.get("/", response_model=list[SurveyResponse])
 def list_surveys(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """List surveys. Admin sees all, enumerator sees active only."""
-    if current_user.role == "admin":
+    if current_user.role in ("admin", "organization"):
         surveys = db.query(Survey).all()
     else:
         surveys = db.query(Survey).filter(Survey.is_active == True).all()
@@ -109,6 +109,17 @@ def delete_question(
     ).first()
     if not question:
         raise HTTPException(status_code=404, detail="Question not found")
+
+    # Delete branch rules that reference this question (as source or destination)
+    # before deleting the question to avoid FK constraint violations.
+    db.query(BranchRule).filter(
+        (BranchRule.from_question_id == question_id) |
+        (BranchRule.to_question_id == question_id)
+    ).delete(synchronize_session=False)
+
+    # Delete answers referencing this question before deleting it.
+    db.query(Answer).filter(Answer.question_id == question_id).delete(synchronize_session=False)
+
     db.delete(question)
     db.commit()
 
@@ -124,11 +135,24 @@ def save_branch_rules(
     survey = db.query(Survey).filter(Survey.id == survey_id).first()
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found")
+    # Validate that both from_question_id and to_question_id belong to survey_id
+    valid_q_ids = {q.id for q in db.query(Question.id).filter(Question.survey_id == survey_id).all()}
+
     # Delete existing rules
     db.query(BranchRule).filter(BranchRule.survey_id == survey_id).delete()
     # Insert new rules
     new_rules = []
     for rule in rules:
+        if rule.from_question_id not in valid_q_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Question ID {rule.from_question_id} (from) does not belong to survey {survey_id}",
+            )
+        if rule.to_question_id not in valid_q_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Question ID {rule.to_question_id} (to) does not belong to survey {survey_id}",
+            )
         br = BranchRule(
             survey_id=survey_id,
             from_question_id=rule.from_question_id,

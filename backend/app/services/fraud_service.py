@@ -23,7 +23,7 @@ def _haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def compute_features(response_id: int, db: Session) -> dict:
+def compute_features(response_id: int, prefetched_data: dict) -> dict:
     """Compute fraud detection features for a single response.
 
     Features:
@@ -33,18 +33,16 @@ def compute_features(response_id: int, db: Session) -> dict:
     4. duplicate_similarity: max Jaccard similarity vs other responses by same enumerator
     5. peer_deviation: cosine distance of answer distribution vs survey-wide
     """
-    response = db.query(Response).filter(Response.id == response_id).first()
+    all_responses = prefetched_data["all_responses"]
+    responses_by_id = {r.id: r for r in all_responses}
+    response = responses_by_id.get(response_id)
     if not response:
         return {}
 
-    survey_id = response.survey_id
     enumerator_id = response.enumerator_id
 
-    # Get all responses for this survey
-    all_responses = db.query(Response).filter(Response.survey_id == survey_id).all()
-
     # 1. Duration z-score
-    durations = [r.duration_seconds for r in all_responses if r.duration_seconds is not None]
+    durations = prefetched_data["durations"]
     if len(durations) > 1:
         mean_d = np.mean(durations)
         std_d = np.std(durations)
@@ -53,10 +51,7 @@ def compute_features(response_id: int, db: Session) -> dict:
         duration_zscore = 0.0
 
     # 2. GPS deviation from enumerator centroid
-    enum_responses = db.query(Response).filter(
-        Response.enumerator_id == enumerator_id,
-        Response.survey_id == survey_id,
-    ).all()
+    enum_responses = prefetched_data["responses_by_enumerator"].get(enumerator_id, [])
     gps_points = [(r.gps_lat, r.gps_lng) for r in enum_responses if r.gps_lat is not None and r.gps_lng is not None]
     if len(gps_points) > 1 and response.gps_lat is not None and response.gps_lng is not None:
         centroid_lat = np.mean([p[0] for p in gps_points])
@@ -66,7 +61,7 @@ def compute_features(response_id: int, db: Session) -> dict:
         gps_deviation = 0.0
 
     # 3. Straightlining score
-    answers = db.query(Answer).filter(Answer.response_id == response_id).order_by(Answer.question_id).all()
+    answers = prefetched_data["answers_by_response"].get(response_id, [])
     if len(answers) > 1:
         consecutive_same = sum(
             1 for i in range(1, len(answers))
@@ -83,7 +78,7 @@ def compute_features(response_id: int, db: Session) -> dict:
     ]
     max_jaccard = 0.0
     for other_resp in other_responses:
-        other_answers_list = db.query(Answer).filter(Answer.response_id == other_resp.id).all()
+        other_answers_list = prefetched_data["answers_by_response"].get(other_resp.id, [])
         other_set = set(a.value for a in other_answers_list if a.value is not None)
         if my_answers or other_set:
             intersection = len(my_answers & other_set)
@@ -93,16 +88,8 @@ def compute_features(response_id: int, db: Session) -> dict:
     duplicate_similarity = max_jaccard
 
     # 5. Peer deviation (cosine distance)
-    all_values: set[str] = set()
-    response_vectors: dict[int, dict[str, int]] = {}
-    for resp in all_responses:
-        resp_answers = db.query(Answer).filter(Answer.response_id == resp.id).all()
-        freq: dict[str, int] = {}
-        for a in resp_answers:
-            if a.value:
-                freq[a.value] = freq.get(a.value, 0) + 1
-                all_values.add(a.value)
-        response_vectors[resp.id] = freq
+    all_values = prefetched_data["all_values"]
+    response_vectors = prefetched_data["response_vectors"]
 
     if all_values and len(response_vectors) > 1:
         sorted_values = sorted(all_values)
@@ -178,11 +165,43 @@ def score_survey_responses(survey_id: int, db: Session) -> int:
     if not responses:
         return 0
 
+    answers = db.query(Answer).join(Response, Answer.response_id == Response.id).filter(Response.survey_id == survey_id).order_by(Answer.question_id).all()
+    
+    answers_by_response = {}
+    for a in answers:
+        answers_by_response.setdefault(a.response_id, []).append(a)
+    
+    durations = [r.duration_seconds for r in responses if r.duration_seconds is not None]
+    
+    responses_by_enumerator = {}
+    for r in responses:
+        responses_by_enumerator.setdefault(r.enumerator_id, []).append(r)
+    
+    all_values = set()
+    response_vectors = {}
+    for r in responses:
+        resp_answers = answers_by_response.get(r.id, [])
+        freq = {}
+        for a in resp_answers:
+            if a.value:
+                freq[a.value] = freq.get(a.value, 0) + 1
+                all_values.add(a.value)
+        response_vectors[r.id] = freq
+
+    prefetched_data = {
+        "all_responses": responses,
+        "answers_by_response": answers_by_response,
+        "durations": durations,
+        "responses_by_enumerator": responses_by_enumerator,
+        "all_values": all_values,
+        "response_vectors": response_vectors,
+    }
+
     # Compute features for all responses
     feature_data = []
     response_ids = []
     for resp in responses:
-        features = compute_features(resp.id, db)
+        features = compute_features(resp.id, prefetched_data)
         if features:
             feature_data.append(features)
             response_ids.append(resp.id)

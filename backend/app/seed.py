@@ -26,6 +26,19 @@ def seed_db():
             db.commit()
             print("Admin created.")
 
+        # Create Organization User
+        org = db.query(User).filter(User.email == 'org@surveyguard.org').first()
+        if not org:
+            org = User(
+                name='Global Health Org',
+                email='org@surveyguard.org',
+                password_hash=hash_password('org123'),
+                role='organization'
+            )
+            db.add(org)
+            db.commit()
+            print("Organization User created.")
+
         # Create Enumerators
         enumerators_data = [
             {'name': 'Priya Sharma', 'email': 'priya@surveyguard.org'},

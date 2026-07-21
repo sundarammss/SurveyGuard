@@ -7,6 +7,7 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from app.models import Response, Answer, AnonymizedRecord, Question
+from app.services.anonymization.pii_engine import redact_free_text
 
 
 def _bucket_duration(seconds: float | None) -> str:
@@ -31,13 +32,17 @@ def _generalize_gps(value: float | None) -> float | None:
     return round(value, 1)
 
 
-def _truncate_text(text: str | None, max_len: int = 50) -> str | None:
-    """Truncate free text answers and append [REDACTED]."""
+def _redact_text(text: str | None) -> str | None:
+    """Redact free text using the same Presidio path as async releases.
+
+    The legacy synchronous endpoint used to merely truncate text, which left
+    PII at the beginning of an answer visible.  Keeping both code paths on the
+    same redaction function prevents the two release formats from diverging.
+    """
     if text is None:
         return None
-    if len(text) > max_len:
-        return text[:max_len] + "[REDACTED]"
-    return text
+    redacted, _ = redact_free_text(text)
+    return redacted
 
 
 def _generalize_timestamp(dt: datetime | None) -> str | None:
@@ -103,7 +108,7 @@ def anonymize_responses(survey_id: int, db: Session) -> dict[str, Any]:
         for ans in resp.answers:
             before_answers.append({"question_id": ans.question_id, "value": ans.value})
             if ans.question_id in free_text_q_ids:
-                after_answers.append({"question_id": ans.question_id, "value": _truncate_text(ans.value)})
+                after_answers.append({"question_id": ans.question_id, "value": _redact_text(ans.value)})
             else:
                 after_answers.append({"question_id": ans.question_id, "value": ans.value})
 
@@ -179,7 +184,7 @@ def anonymize_responses(survey_id: int, db: Session) -> dict[str, Any]:
         "generalizations_applied": [
             "GPS coordinates rounded to 1 decimal place (district-level)",
             "Duration bucketed into ranges (0-5min, 5-10min, 10-20min, 20+min)",
-            "Free text answers truncated to 50 chars + [REDACTED]",
+            "Free text answers redacted with Presidio and deterministic identifier rules",
             "Timestamps rounded to date only",
         ],
     }

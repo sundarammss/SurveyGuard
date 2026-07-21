@@ -32,7 +32,15 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
 def logout():
     """Clear the access_token cookie."""
     response = JSONResponse(content={"message": "Logged out successfully"})
-    response.delete_cookie(key="access_token", path="/")
+    response.set_cookie(
+        key="access_token",
+        value="",
+        max_age=-1,
+        expires="Thu, 01 Jan 1970 00:00:00 GMT",
+        path="/",
+        httponly=True,
+        samesite="lax",
+    )
     return response
 
 

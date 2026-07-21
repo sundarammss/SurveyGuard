@@ -1,124 +1,40 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useForm } from '@tanstack/react-form'
+import { createFileRoute, Outlet } from '@tanstack/react-router'
 import { Shield } from 'lucide-react'
 import { motion } from 'motion/react'
-import { loginSchema } from '@/lib/schemas'
-import { useLogin, useCurrentUser } from '@/lib/queries'
-import { Input } from '@/components/ui/Input'
-import { Button } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
-import { useEffect } from 'react'
 
 export const Route = createFileRoute('/login')({
-  component: Login,
+  component: LoginLayout,
 })
 
-function Login() {
-  const { data: user, isLoading: isUserLoading } = useCurrentUser()
-  const { mutate: login, isPending, error } = useLogin()
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (user) {
-      navigate({ to: user.role === 'admin' ? '/admin' : '/enumerator' })
-    }
-  }, [user, navigate])
-
-  const form = useForm({
-    defaultValues: {
-      email: '',
-      password: '',
-    },
-    validators: {
-      onChange: loginSchema
-    },
-    onSubmit: async ({ value }) => {
-      login(value)
-    },
-  })
-
-  if (isUserLoading) {
-    return <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-primary)]" />
-  }
-
+function LoginLayout() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-primary)] p-4">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.3 }}
-        className="w-full max-w-md"
-      >
+    <div className="min-h-screen flex flex-col justify-between bg-[var(--color-bg-primary)] p-4 relative overflow-hidden">
+      {/* Abstract Glowing Backgrounds */}
+      <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-[var(--color-accent-muted)] rounded-full blur-[120px] pointer-events-none opacity-40 animate-pulse" style={{ animationDuration: '6s' }} />
+      <div className="absolute bottom-[-10%] right-[-10%] w-[45%] h-[45%] bg-[var(--color-info-muted)] rounded-full blur-[120px] pointer-events-none opacity-30 animate-pulse" style={{ animationDuration: '8s' }} />
+
+      <div className="flex-1 flex flex-col items-center justify-center py-12 z-10">
         <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 bg-[var(--color-accent-muted)] rounded-2xl flex items-center justify-center mb-4 border border-[var(--color-accent)]">
+          <motion.div 
+            initial={{ rotate: -10, scale: 0.9 }}
+            animate={{ rotate: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 200, damping: 15 }}
+            className="w-16 h-16 bg-[var(--color-accent-muted)] rounded-2xl flex items-center justify-center mb-4 border border-[var(--color-accent)] shadow-lg shadow-[var(--color-accent-muted)]"
+          >
             <Shield className="w-8 h-8 text-[var(--color-accent)]" />
-          </div>
-          <h1 className="text-3xl font-bold text-[var(--color-text-primary)] tracking-tight">SurveyGuard</h1>
-          <p className="text-[var(--color-text-secondary)] mt-2 text-center max-w-sm">
+          </motion.div>
+          <h1 className="text-3xl font-extrabold text-[var(--color-text-primary)] tracking-tight">SurveyGuard</h1>
+          <p className="text-[var(--color-text-secondary)] mt-2 text-center max-w-sm text-sm">
             AI-powered survey protection and fraud detection platform
           </p>
         </div>
 
-        <Card className="p-6 sm:p-8">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              form.handleSubmit()
-            }}
-            className="space-y-4"
-          >
-            <form.Field
-              name="email"
-              children={(field) => (
-                <Input
-                  label="Email"
-                  type="email"
-                  placeholder="admin@surveyguard.org"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                  error={field.state.meta.errors.map(e => typeof e === 'string' ? e : e?.message).filter(Boolean).join(', ')}
-                />
-              )}
-            />
+        <Outlet />
+      </div>
 
-            <form.Field
-              name="password"
-              children={(field) => (
-                <Input
-                  label="Password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                  error={field.state.meta.errors.map(e => typeof e === 'string' ? e : e?.message).filter(Boolean).join(', ')}
-                />
-              )}
-            />
-
-            {error && (
-              <div className="p-3 bg-[var(--color-danger-muted)] text-[var(--color-danger)] text-sm rounded-lg border border-[var(--color-danger)]">
-                {error.message || 'Invalid email or password'}
-              </div>
-            )}
-
-            <form.Subscribe
-              selector={(state) => [state.canSubmit, state.isSubmitting]}
-              children={([canSubmit, isSubmitting]) => (
-                <Button type="submit" className="w-full mt-6" loading={isSubmitting || isPending} disabled={!canSubmit}>
-                  Log in
-                </Button>
-              )}
-            />
-            
-            <div className="mt-4 text-center text-xs text-[var(--color-text-muted)]">
-              Use <span className="font-mono bg-[var(--color-bg-tertiary)] px-1 rounded">admin@surveyguard.org</span> / <span className="font-mono bg-[var(--color-bg-tertiary)] px-1 rounded">admin123</span>
-            </div>
-          </form>
-        </Card>
-      </motion.div>
+      <div className="text-center text-xs text-[var(--color-text-muted)] py-4 z-10">
+        &copy; {new Date().getFullYear()} SurveyGuard. All rights reserved.
+      </div>
     </div>
   )
 }

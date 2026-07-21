@@ -41,14 +41,14 @@ function AdminDashboard() {
     },
     {
       title: 'Pending Reviews',
-      value: stats?.pending_reviews || 0,
+      value: stats?.pending_fraud_reviews || 0,
       icon: ShieldAlert,
       color: 'text-[var(--color-warning)]',
       bg: 'bg-[var(--color-warning-muted)]',
     },
     {
       title: 'Last Anonymized Run',
-      value: stats?.last_anonymized_at ? new Date(stats.last_anonymized_at).toLocaleDateString() : 'Never',
+      value: stats?.last_anonymized_run ? new Date(stats.last_anonymized_run).toLocaleDateString() : 'Never',
       icon: Lock,
       color: 'text-[var(--color-text-secondary)]',
       bg: 'bg-[var(--color-bg-tertiary)]',

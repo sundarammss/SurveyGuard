@@ -6,13 +6,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User, Survey, Response, Answer, Question, FraudScore, AnonymizedRecord
 from app.schemas import DashboardStats
-from app.auth import get_current_user
+from app.auth import get_current_user, require_role
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
 
 @router.get("/dashboard", response_model=DashboardStats)
-def dashboard(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def dashboard(db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
     """Summary statistics for the dashboard."""
     active_surveys = db.query(func.count(Survey.id)).filter(Survey.is_active == True).scalar() or 0
     total_responses = db.query(func.count(Response.id)).scalar() or 0
@@ -40,7 +40,7 @@ def dashboard(db: Session = Depends(get_db), current_user: User = Depends(get_cu
 def responses_over_time(
     survey_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Time series of response counts per date."""
     query = db.query(
@@ -58,7 +58,7 @@ def answer_distribution(
     survey_id: int = Query(...),
     question_id: int = Query(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Distribution of answer values for a question."""
     rows = (
@@ -75,7 +75,7 @@ def answer_distribution(
 def fraud_distribution(
     survey_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Per-enumerator fraud score distribution."""
     query = (

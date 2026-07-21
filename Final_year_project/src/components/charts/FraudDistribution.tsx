@@ -1,18 +1,19 @@
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
+import type { FraudSummaryItem } from '@/lib/schemas'
 
 interface FraudDistributionProps {
-  data: Array<{
-    enumerator_name: string
-    scores: number[]
-    average_score: number
-  }>
+  data: FraudSummaryItem[]
 }
 
 export function FraudDistribution({ data }: FraudDistributionProps) {
-  // Format data for the chart - we'll show average score per enumerator
+  // Backend returns [{enumerator_name, scores: [float]}]
+  // Compute average per enumerator for the bar chart
   const chartData = data.map(d => ({
     name: d.enumerator_name,
-    score: d.average_score,
+    score: d.scores.length > 0
+      ? d.scores.reduce((a, b) => a + b, 0) / d.scores.length
+      : 0,
+    count: d.scores.length,
   }))
 
   const getColor = (score: number) => {

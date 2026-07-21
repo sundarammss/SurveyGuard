@@ -13,10 +13,15 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as EnumeratorRouteImport } from './routes/enumerator'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as LoginIndexRouteImport } from './routes/login/index'
 import { Route as EnumeratorIndexRouteImport } from './routes/enumerator/index'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
+import { Route as LoginOrganizationRouteImport } from './routes/login/organization'
+import { Route as LoginEnumeratorRouteImport } from './routes/login/enumerator'
+import { Route as LoginAdminRouteImport } from './routes/login/admin'
 import { Route as AdminSurveysIndexRouteImport } from './routes/admin/surveys/index'
 import { Route as AdminFraudIndexRouteImport } from './routes/admin/fraud/index'
+import { Route as AdminDatasetsIndexRouteImport } from './routes/admin/datasets/index'
 import { Route as AdminAnalyticsIndexRouteImport } from './routes/admin/analytics/index'
 import { Route as EnumeratorSurveysSurveyIdRouteImport } from './routes/enumerator/surveys/$surveyId'
 import { Route as AdminSurveysNewRouteImport } from './routes/admin/surveys/new'
@@ -44,6 +49,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginIndexRoute = LoginIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => LoginRoute,
+} as any)
 const EnumeratorIndexRoute = EnumeratorIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -54,6 +64,21 @@ const AdminIndexRoute = AdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AdminRoute,
 } as any)
+const LoginOrganizationRoute = LoginOrganizationRouteImport.update({
+  id: '/organization',
+  path: '/organization',
+  getParentRoute: () => LoginRoute,
+} as any)
+const LoginEnumeratorRoute = LoginEnumeratorRouteImport.update({
+  id: '/enumerator',
+  path: '/enumerator',
+  getParentRoute: () => LoginRoute,
+} as any)
+const LoginAdminRoute = LoginAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => LoginRoute,
+} as any)
 const AdminSurveysIndexRoute = AdminSurveysIndexRouteImport.update({
   id: '/surveys/',
   path: '/surveys/',
@@ -62,6 +87,11 @@ const AdminSurveysIndexRoute = AdminSurveysIndexRouteImport.update({
 const AdminFraudIndexRoute = AdminFraudIndexRouteImport.update({
   id: '/fraud/',
   path: '/fraud/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminDatasetsIndexRoute = AdminDatasetsIndexRouteImport.update({
+  id: '/datasets/',
+  path: '/datasets/',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminAnalyticsIndexRoute = AdminAnalyticsIndexRouteImport.update({
@@ -101,29 +131,38 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/enumerator': typeof EnumeratorRouteWithChildren
-  '/login': typeof LoginRoute
+  '/login': typeof LoginRouteWithChildren
+  '/login/admin': typeof LoginAdminRoute
+  '/login/enumerator': typeof LoginEnumeratorRoute
+  '/login/organization': typeof LoginOrganizationRoute
   '/admin/': typeof AdminIndexRoute
   '/enumerator/': typeof EnumeratorIndexRoute
+  '/login/': typeof LoginIndexRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
+  '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/login': typeof LoginRoute
+  '/login/admin': typeof LoginAdminRoute
+  '/login/enumerator': typeof LoginEnumeratorRoute
+  '/login/organization': typeof LoginOrganizationRoute
   '/admin': typeof AdminIndexRoute
   '/enumerator': typeof EnumeratorIndexRoute
+  '/login': typeof LoginIndexRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics': typeof AdminAnalyticsIndexRoute
+  '/admin/datasets': typeof AdminDatasetsIndexRoute
   '/admin/fraud': typeof AdminFraudIndexRoute
   '/admin/surveys': typeof AdminSurveysIndexRoute
 }
@@ -132,15 +171,20 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/enumerator': typeof EnumeratorRouteWithChildren
-  '/login': typeof LoginRoute
+  '/login': typeof LoginRouteWithChildren
+  '/login/admin': typeof LoginAdminRoute
+  '/login/enumerator': typeof LoginEnumeratorRoute
+  '/login/organization': typeof LoginOrganizationRoute
   '/admin/': typeof AdminIndexRoute
   '/enumerator/': typeof EnumeratorIndexRoute
+  '/login/': typeof LoginIndexRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
+  '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
 }
@@ -151,28 +195,37 @@ export interface FileRouteTypes {
     | '/admin'
     | '/enumerator'
     | '/login'
+    | '/login/admin'
+    | '/login/enumerator'
+    | '/login/organization'
     | '/admin/'
     | '/enumerator/'
+    | '/login/'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics/'
+    | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/login'
+    | '/login/admin'
+    | '/login/enumerator'
+    | '/login/organization'
     | '/admin'
     | '/enumerator'
+    | '/login'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics'
+    | '/admin/datasets'
     | '/admin/fraud'
     | '/admin/surveys'
   id:
@@ -181,14 +234,19 @@ export interface FileRouteTypes {
     | '/admin'
     | '/enumerator'
     | '/login'
+    | '/login/admin'
+    | '/login/enumerator'
+    | '/login/organization'
     | '/admin/'
     | '/enumerator/'
+    | '/login/'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics/'
+    | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
   fileRoutesById: FileRoutesById
@@ -197,7 +255,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRouteWithChildren
   EnumeratorRoute: typeof EnumeratorRouteWithChildren
-  LoginRoute: typeof LoginRoute
+  LoginRoute: typeof LoginRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -230,6 +288,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login/': {
+      id: '/login/'
+      path: '/'
+      fullPath: '/login/'
+      preLoaderRoute: typeof LoginIndexRouteImport
+      parentRoute: typeof LoginRoute
+    }
     '/enumerator/': {
       id: '/enumerator/'
       path: '/'
@@ -244,6 +309,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/login/organization': {
+      id: '/login/organization'
+      path: '/organization'
+      fullPath: '/login/organization'
+      preLoaderRoute: typeof LoginOrganizationRouteImport
+      parentRoute: typeof LoginRoute
+    }
+    '/login/enumerator': {
+      id: '/login/enumerator'
+      path: '/enumerator'
+      fullPath: '/login/enumerator'
+      preLoaderRoute: typeof LoginEnumeratorRouteImport
+      parentRoute: typeof LoginRoute
+    }
+    '/login/admin': {
+      id: '/login/admin'
+      path: '/admin'
+      fullPath: '/login/admin'
+      preLoaderRoute: typeof LoginAdminRouteImport
+      parentRoute: typeof LoginRoute
+    }
     '/admin/surveys/': {
       id: '/admin/surveys/'
       path: '/surveys'
@@ -256,6 +342,13 @@ declare module '@tanstack/react-router' {
       path: '/fraud'
       fullPath: '/admin/fraud/'
       preLoaderRoute: typeof AdminFraudIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/datasets/': {
+      id: '/admin/datasets/'
+      path: '/datasets'
+      fullPath: '/admin/datasets/'
+      preLoaderRoute: typeof AdminDatasetsIndexRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/analytics/': {
@@ -310,6 +403,7 @@ interface AdminRouteChildren {
   AdminSurveysSurveyIdRoute: typeof AdminSurveysSurveyIdRoute
   AdminSurveysNewRoute: typeof AdminSurveysNewRoute
   AdminAnalyticsIndexRoute: typeof AdminAnalyticsIndexRoute
+  AdminDatasetsIndexRoute: typeof AdminDatasetsIndexRoute
   AdminFraudIndexRoute: typeof AdminFraudIndexRoute
   AdminSurveysIndexRoute: typeof AdminSurveysIndexRoute
 }
@@ -321,6 +415,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminSurveysSurveyIdRoute: AdminSurveysSurveyIdRoute,
   AdminSurveysNewRoute: AdminSurveysNewRoute,
   AdminAnalyticsIndexRoute: AdminAnalyticsIndexRoute,
+  AdminDatasetsIndexRoute: AdminDatasetsIndexRoute,
   AdminFraudIndexRoute: AdminFraudIndexRoute,
   AdminSurveysIndexRoute: AdminSurveysIndexRoute,
 }
@@ -341,11 +436,27 @@ const EnumeratorRouteWithChildren = EnumeratorRoute._addFileChildren(
   EnumeratorRouteChildren,
 )
 
+interface LoginRouteChildren {
+  LoginAdminRoute: typeof LoginAdminRoute
+  LoginEnumeratorRoute: typeof LoginEnumeratorRoute
+  LoginOrganizationRoute: typeof LoginOrganizationRoute
+  LoginIndexRoute: typeof LoginIndexRoute
+}
+
+const LoginRouteChildren: LoginRouteChildren = {
+  LoginAdminRoute: LoginAdminRoute,
+  LoginEnumeratorRoute: LoginEnumeratorRoute,
+  LoginOrganizationRoute: LoginOrganizationRoute,
+  LoginIndexRoute: LoginIndexRoute,
+}
+
+const LoginRouteWithChildren = LoginRoute._addFileChildren(LoginRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRouteWithChildren,
   EnumeratorRoute: EnumeratorRouteWithChildren,
-  LoginRoute: LoginRoute,
+  LoginRoute: LoginRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

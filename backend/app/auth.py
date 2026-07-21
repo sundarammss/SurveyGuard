@@ -60,7 +60,10 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 def require_role(role: str):
     """FastAPI dependency factory: require a specific user role."""
     def role_checker(current_user: User = Depends(get_current_user)) -> User:
-        if current_user.role != role:
+        allowed = [role]
+        if role == "admin":
+            allowed.append("organization")
+        if current_user.role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Role '{role}' required"
