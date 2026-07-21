@@ -148,6 +148,19 @@ export const aiQuestionCandidateSchema = z.object({
 });
 export type AIQuestionCandidate = z.infer<typeof aiQuestionCandidateSchema>;
 
+export const branchSuggestionConditionSchema = z.object({
+  operator: z.enum(['equals', 'not_equals', 'contains']),
+  value: z.string(),
+});
+
+export const branchSuggestionSchema = z.object({
+  from_question_id: z.number(),
+  condition: branchSuggestionConditionSchema,
+  to_question_id: z.number(),
+  rationale: z.string(),
+});
+export type BranchSuggestion = z.infer<typeof branchSuggestionSchema>;
+
 // --- Fraud ---
 // Matches backend FraudScoreResponse exactly
 export const fraudScoreSchema = z.object({

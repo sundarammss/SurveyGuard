@@ -7,8 +7,10 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     DATABASE_URL: str = "mysql+pymysql://root:shanmugasm85@localhost/surveyguard"
     SECRET_KEY: str = "surveyguard-dev-secret-key-change-in-prod"
-    LLM_MODEL: str = "gemini/gemini-2.0-flash"
-    LLM_API_KEY: str = Field(default="", alias="GEMINI_API_KEY")
+    # LiteLLM + OpenRouter configuration
+    LLM_MODEL: str = "openrouter/meta-llama/llama-3.3-8b-instruct:free"
+    LLM_API_KEY: str = Field(default="", alias="OPENROUTER_API_KEY")
+    LLM_API_BASE: str = "https://openrouter.ai/api/v1"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
     # Celery / Redis

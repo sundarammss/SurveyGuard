@@ -29,10 +29,10 @@ import '@xyflow/react/dist/style.css'
 import { QuestionNode } from './QuestionNode'
 import { BranchEdge } from './BranchEdge'
 import { ConditionPanel } from './ConditionPanel'
-import type { Question, BranchRule, BranchCondition, BranchRuleInput } from '@/lib/schemas'
+import type { Question, BranchRule, BranchCondition, BranchRuleInput, BranchSuggestion } from '@/lib/schemas'
 import { Button } from '@/components/ui/Button'
-import { useSaveBranchRules } from '@/lib/queries'
-import { Save, RotateCcw, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { useSaveBranchRules, useSuggestBranchLogic } from '@/lib/queries'
+import { Save, RotateCcw, AlertTriangle, CheckCircle2, Sparkles, X, CheckSquare, Square, GitBranch, ChevronDown, AlertCircle } from 'lucide-react'
 
 // -------------------------------------------------------------------
 // helpers
@@ -133,7 +133,15 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
     existingCondition?: BranchCondition
   } | null>(null)
 
+  // AI suggestion panel
+  const [showAIPanel, setShowAIPanel] = useState(false)
+  const [aiSuggestions, setAiSuggestions] = useState<BranchSuggestion[]>([])
+  const [selectedSuggestions, setSelectedSuggestions] = useState<Set<number>>(new Set())
+  const [appliedSuggestions, setAppliedSuggestions] = useState<Set<number>>(new Set())
+  const [aiError, setAiError] = useState<string | null>(null)
+
   const { mutate: saveRules, isPending: isSaving } = useSaveBranchRules(surveyId)
+  const { mutate: suggestLogic, isPending: isSuggesting } = useSuggestBranchLogic()
   const { fitView } = useReactFlow()
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -406,6 +414,96 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
     })
   }, [edges, saveRules, showToast])
 
+  // ------------------------------------------------------------------
+  // AI suggest
+  // ------------------------------------------------------------------
+  const handleAISuggest = useCallback(() => {
+    setAiError(null)
+    setAppliedSuggestions(new Set())
+    const questionPayload = questions.map(q => ({
+      id: q.id,
+      text: q.text,
+      type: q.type,
+      options: (() => {
+        try { return q.options_json ? JSON.parse(q.options_json) : null }
+        catch { return null }
+      })(),
+    }))
+    suggestLogic(questionPayload, {
+      onSuccess: (data) => {
+        setAiSuggestions(data)
+        // Pre-select all by default
+        setSelectedSuggestions(new Set(data.map((_, i) => i)))
+        setShowAIPanel(true)
+      },
+      onError: (err: any) => {
+        setAiError(err?.detail || err?.message || 'AI suggestion failed.')
+        setShowAIPanel(true)
+        setAiSuggestions([])
+      },
+    })
+  }, [questions, suggestLogic])
+
+  const toggleSuggestion = useCallback((idx: number) => {
+    setSelectedSuggestions(prev => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }, [])
+
+  const handleApplySuggestions = useCallback(() => {
+    const toApply = [...selectedSuggestions].filter(i => !appliedSuggestions.has(i))
+    let applied = 0
+    setEdges(prevEdges => {
+      let newEdges = [...prevEdges]
+      for (const idx of toApply) {
+        const s = aiSuggestions[idx]
+        if (!s) continue
+        const sourceId = `q_${s.from_question_id}`
+        const targetId = `q_${s.to_question_id}`
+        const handleVal = encodeURIComponent(s.condition.value)
+        const edgeId = `e_ai_${Date.now()}_${idx}`
+
+        // Skip if this edge already exists
+        const duplicate = newEdges.find(
+          e => e.source === sourceId && e.target === targetId &&
+               (e.data as any)?.condition?.value === s.condition.value
+        )
+        if (duplicate) continue
+
+        const condition: BranchCondition = {
+          question_id: s.from_question_id,
+          operator: s.condition.operator as 'equals' | 'not_equals' | 'contains',
+          value: s.condition.value,
+        }
+
+        newEdges.push({
+          id: edgeId,
+          source: sourceId,
+          sourceHandle: `opt_${handleVal}`,
+          target: targetId,
+          targetHandle: 'target',
+          type: 'branch',
+          animated: false,
+          markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--color-accent)' },
+          data: {
+            label: `= "${s.condition.value}"`,
+            condition,
+          },
+        } as Edge)
+        applied++
+      }
+      return newEdges
+    })
+    setAppliedSuggestions(prev => new Set([...prev, ...toApply]))
+    if (applied > 0) {
+      setIsDirty(true)
+      showToast('success', `Applied ${applied} AI suggestion${applied !== 1 ? 's' : ''} — click Save Rules to persist.`)
+    }
+  }, [selectedSuggestions, appliedSuggestions, aiSuggestions, showToast])
+
   const handleReset = useCallback(() => {
     // Re-init from props
     const positions = autoLayout(questions)
@@ -520,6 +618,19 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
           </button>
+          <button
+            onClick={handleAISuggest}
+            disabled={isSuggesting || questions.length < 2}
+            className="flex items-center gap-1.5 text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] bg-[var(--color-accent-muted)] border border-[var(--color-accent)]/40 px-3 py-2 rounded-lg transition-colors hover:border-[var(--color-accent)]/70 disabled:opacity-50 disabled:cursor-not-allowed"
+            title={questions.length < 2 ? 'Need at least 2 questions' : 'Get AI branch logic suggestions'}
+          >
+            {isSuggesting ? (
+              <div className="w-3.5 h-3.5 border-2 border-[var(--color-accent)] border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {isSuggesting ? 'Thinking…' : 'AI Suggest'}
+          </button>
           <Button
             size="sm"
             onClick={handleSave}
@@ -557,6 +668,161 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
         onConfirm={onConditionConfirm}
         onCancel={onConditionCancel}
       />
+
+      {/* ── AI Suggestion Panel (slide-up) ── */}
+      {showAIPanel && (
+        <div className="absolute bottom-0 left-0 right-0 z-40 animate-in slide-in-from-bottom-4 duration-300">
+          <div
+            className="mx-4 mb-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-2xl"
+            style={{ maxHeight: '52%', display: 'flex', flexDirection: 'column' }}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border)] bg-[var(--color-bg-tertiary)] flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="p-1 rounded-lg bg-[var(--color-accent-muted)]">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[var(--color-text-primary)]">
+                    AI Branch Logic Suggestions
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    {aiSuggestions.length > 0
+                      ? `${aiSuggestions.length} suggestion${aiSuggestions.length !== 1 ? 's' : ''} — select which to apply`
+                      : 'No suggestions generated'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowAIPanel(false)}
+                className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+              {/* Error */}
+              {aiError && (
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-[var(--color-danger-muted)] border border-[var(--color-danger)]/30">
+                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] flex-shrink-0 mt-0.5" />
+                  <p className="text-sm text-[var(--color-danger)]">{aiError}</p>
+                </div>
+              )}
+
+              {/* Suggestions list */}
+              {aiSuggestions.map((s, idx) => {
+                const fromQ = questions.find(q => q.id === s.from_question_id)
+                const toQ = questions.find(q => q.id === s.to_question_id)
+                const isSel = selectedSuggestions.has(idx)
+                const isApplied = appliedSuggestions.has(idx)
+
+                return (
+                  <div
+                    key={idx}
+                    onClick={() => !isApplied && toggleSuggestion(idx)}
+                    className={`
+                      p-3 rounded-xl border transition-all cursor-pointer select-none
+                      ${isApplied
+                        ? 'border-emerald-500/40 bg-emerald-500/5 opacity-70 cursor-default'
+                        : isSel
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]/30'
+                          : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:border-[var(--color-border-light)]'
+                      }
+                    `}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {/* Checkbox */}
+                      <div className="flex-shrink-0 mt-0.5">
+                        {isApplied
+                          ? <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          : isSel
+                            ? <CheckSquare className="w-4 h-4 text-[var(--color-accent)]" />
+                            : <Square className="w-4 h-4 text-[var(--color-text-muted)]" />
+                        }
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        {/* Rule: from → condition → to */}
+                        <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+                          <span className="text-xs font-semibold text-[var(--color-text-primary)] bg-[var(--color-bg-primary)] border border-[var(--color-border)] px-2 py-0.5 rounded-md truncate max-w-[150px]">
+                            Q{fromQ?.order ?? s.from_question_id}: {fromQ?.text?.slice(0, 28)}{(fromQ?.text?.length ?? 0) > 28 ? '…' : ''}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <GitBranch className="w-3 h-3 text-[var(--color-accent)]" />
+                            <span className="text-[10px] text-[var(--color-accent)] font-mono bg-[var(--color-accent-muted)] px-1.5 py-0.5 rounded">
+                              {s.condition.operator === 'equals' ? '=' : s.condition.operator === 'not_equals' ? '≠' : '~'} "{s.condition.value}"
+                            </span>
+                            <span className="text-[var(--color-text-muted)] text-xs">→</span>
+                          </div>
+                          <span className="text-xs font-semibold text-[var(--color-text-primary)] bg-[var(--color-bg-primary)] border border-[var(--color-border)] px-2 py-0.5 rounded-md truncate max-w-[150px]">
+                            Q{toQ?.order ?? s.to_question_id}: {toQ?.text?.slice(0, 28)}{(toQ?.text?.length ?? 0) > 28 ? '…' : ''}
+                          </span>
+                          {isApplied && (
+                            <span className="text-[10px] text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-full font-medium">
+                              Applied
+                            </span>
+                          )}
+                        </div>
+                        {/* Rationale */}
+                        <p className="text-[11px] text-[var(--color-text-muted)] italic leading-relaxed">
+                          💡 {s.rationale}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {aiSuggestions.length === 0 && !aiError && (
+                <div className="text-center py-6 text-[var(--color-text-muted)] text-sm">
+                  No suggestions could be generated for this survey's questions.
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            {aiSuggestions.length > 0 && (
+              <div className="px-4 py-3 border-t border-[var(--color-border)] flex items-center justify-between flex-shrink-0 bg-[var(--color-bg-tertiary)]">
+                <button
+                  onClick={() => {
+                    const allIdxs = aiSuggestions.map((_, i) => i).filter(i => !appliedSuggestions.has(i))
+                    if (selectedSuggestions.size === allIdxs.length) {
+                      setSelectedSuggestions(new Set())
+                    } else {
+                      setSelectedSuggestions(new Set(allIdxs))
+                    }
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
+                >
+                  {selectedSuggestions.size === aiSuggestions.filter((_, i) => !appliedSuggestions.has(i)).length && selectedSuggestions.size > 0
+                    ? <CheckSquare className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                    : <Square className="w-3.5 h-3.5" />
+                  }
+                  {selectedSuggestions.size > 0 ? `${selectedSuggestions.size} selected` : 'Select all'}
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setShowAIPanel(false)}
+                    className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] px-3 py-1.5 rounded-lg border border-[var(--color-border)] transition-colors"
+                  >
+                    {appliedSuggestions.size > 0 ? 'Done' : 'Dismiss'}
+                  </button>
+                  <Button
+                    size="sm"
+                    onClick={handleApplySuggestions}
+                    disabled={selectedSuggestions.size === 0 || [...selectedSuggestions].every(i => appliedSuggestions.has(i))}
+                  >
+                    <ChevronDown className="w-3.5 h-3.5 mr-1 rotate-180" />
+                    Apply {[...selectedSuggestions].filter(i => !appliedSuggestions.has(i)).length} to Canvas
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       {toast && (

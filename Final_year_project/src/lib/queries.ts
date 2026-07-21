@@ -15,6 +15,7 @@ import type {
   FraudSummaryItem,
   AIGenerateInput,
   AIQuestionCandidate,
+  BranchSuggestion,
   AnonymizedRecord,
   DashboardStats,
   ResponsesOverTime,
@@ -152,6 +153,13 @@ export function useGenerateAIQuestions() {
   return useMutation({
     mutationFn: (data: AIGenerateInput) =>
       api.post<AIQuestionCandidate[]>('/api/ai/generate-questions', data),
+  });
+}
+
+export function useSuggestBranchLogic() {
+  return useMutation({
+    mutationFn: (questions: { id: number; text: string; type: string; options: string[] | null }[]) =>
+      api.post<BranchSuggestion[]>('/api/ai/suggest-branch-logic', { questions }),
   });
 }
 

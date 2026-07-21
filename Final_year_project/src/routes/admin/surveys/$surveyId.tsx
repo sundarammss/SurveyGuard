@@ -10,9 +10,9 @@ import { Badge } from '@/components/ui/Badge'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { Modal } from '@/components/ui/Modal'
 import { FlowEditor } from '@/components/survey-builder/FlowEditor'
-import { Sparkles, Plus, Trash2, Pencil, X, Check, GripVertical, MapPin, Clock, Calendar, User, ClipboardList } from 'lucide-react'
-import { useSurvey, useSurveyResponses, useDeleteQuestion, useUpdateQuestion, useAddQuestion, useResponseDetail } from '@/lib/queries'
-import type { Question } from '@/lib/schemas'
+import { Sparkles, Plus, Trash2, Pencil, X, Check, GripVertical, MapPin, Clock, Calendar, User, ClipboardList, ChevronDown, AlertCircle, CheckSquare, Square } from 'lucide-react'
+import { useSurvey, useSurveyResponses, useDeleteQuestion, useUpdateQuestion, useAddQuestion, useResponseDetail, useGenerateAIQuestions } from '@/lib/queries'
+import type { Question, AIQuestionCandidate } from '@/lib/schemas'
 
 export const Route = createFileRoute('/admin/surveys/$surveyId')({
   component: SurveyDetail,
@@ -253,6 +253,380 @@ function QuestionModal({ mode, initial, isLoading, onSave, onClose }: QuestionMo
   )
 }
 
+// ─── AI Generate Modal ───────────────────────────────────────────────────────
+interface AIGenerateModalProps {
+  surveyId: number
+  currentQuestionCount: number
+  onClose: () => void
+}
+
+type AIStep = 'config' | 'review'
+
+function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerateModalProps) {
+  const [step, setStep] = useState<AIStep>('config')
+  const [topic, setTopic] = useState('')
+  const [count, setCount] = useState(5)
+  const [questionType, setQuestionType] = useState<'single_select' | 'multi_select' | 'free_text'>('single_select')
+  const [candidates, setCandidates] = useState<AIQuestionCandidate[]>([])
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [addingIdx, setAddingIdx] = useState<Set<number>>(new Set())
+  const [addedIdx, setAddedIdx] = useState<Set<number>>(new Set())
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const { mutate: generate, isPending: isGenerating } = useGenerateAIQuestions()
+  const { mutateAsync: addQuestion } = useAddQuestion(surveyId)
+
+  const TYPE_OPTIONS = [
+    { value: 'single_select' as const, label: 'Single Select' },
+    { value: 'multi_select' as const, label: 'Multi Select' },
+    { value: 'free_text' as const, label: 'Free Text' },
+  ]
+
+  const handleGenerate = () => {
+    if (!topic.trim()) return
+    setErrorMsg(null)
+    generate(
+      { topic: topic.trim(), n: count, question_type: questionType },
+      {
+        onSuccess: (data) => {
+          setCandidates(data)
+          setSelected(new Set(data.map((_, i) => i).filter(i => data[i].validation_status === 'valid')))
+          setAddedIdx(new Set())
+          setStep('review')
+        },
+        onError: (err: any) => {
+          setErrorMsg(err?.detail || err?.message || 'Failed to generate questions. Check your API key.')
+        },
+      }
+    )
+  }
+
+  const toggleSelect = (idx: number) => {
+    setSelected(prev => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
+
+  const toggleAll = () => {
+    const validIdxs = candidates.map((_, i) => i).filter(i => !addedIdx.has(i))
+    if (selected.size === validIdxs.length) {
+      setSelected(new Set())
+    } else {
+      setSelected(new Set(validIdxs))
+    }
+  }
+
+  const handleAddSelected = async () => {
+    const toAdd = [...selected].filter(i => !addedIdx.has(i))
+    const startOrder = currentQuestionCount + 1
+    for (let i = 0; i < toAdd.length; i++) {
+      const idx = toAdd[i]
+      const c = candidates[idx]
+      setAddingIdx(prev => new Set([...prev, idx]))
+      try {
+        const needsOptions = c.type === 'single_select' || c.type === 'multi_select'
+        await addQuestion({
+          text: c.text,
+          type: c.type as 'single_select' | 'multi_select' | 'free_text',
+          order: startOrder + i,
+          options_json: needsOptions && c.options?.length ? JSON.stringify(c.options) : null,
+          ai_generated: true,
+        })
+        setAddedIdx(prev => new Set([...prev, idx]))
+        setSelected(prev => { const n = new Set(prev); n.delete(idx); return n })
+      } catch {
+        // keep in selected if it fails
+      } finally {
+        setAddingIdx(prev => { const n = new Set(prev); n.delete(idx); return n })
+      }
+    }
+  }
+
+  const pendingSelected = [...selected].filter(i => !addedIdx.has(i))
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)' }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div
+        className="w-full max-w-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-2xl"
+        style={{ maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--color-border)] bg-[var(--color-bg-tertiary)] flex-shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="p-1.5 rounded-lg bg-[var(--color-accent-muted)]">
+              <Sparkles className="w-4 h-4 text-[var(--color-accent)]" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[var(--color-text-primary)]">Generate Questions with AI</h2>
+              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+                {step === 'config' ? 'Configure generation parameters' : `${candidates.length} questions generated — select to add`}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          {step === 'config' ? (
+            <div className="space-y-5">
+              {/* Error */}
+              {errorMsg && (
+                <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[var(--color-danger-muted)] border border-[var(--color-danger)]/30">
+                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] flex-shrink-0 mt-0.5" />
+                  <p className="text-sm text-[var(--color-danger)]">{errorMsg}</p>
+                </div>
+              )}
+
+              {/* Topic */}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-[var(--color-text-secondary)]">
+                  Survey Topic <span className="text-[var(--color-danger)]">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={topic}
+                  onChange={e => setTopic(e.target.value)}
+                  placeholder="e.g. Rural water access, Public health awareness, Customer satisfaction"
+                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-3.5 py-2.5 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]/40 focus:border-[var(--color-accent)] transition-all"
+                  onKeyDown={e => { if (e.key === 'Enter' && topic.trim()) handleGenerate() }}
+                  autoFocus
+                />
+              </div>
+
+              {/* Question type */}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-[var(--color-text-secondary)]">Question Type</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {TYPE_OPTIONS.map(opt => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setQuestionType(opt.value)}
+                      className={`
+                        px-3 py-2.5 rounded-xl border text-sm font-medium transition-all duration-150
+                        ${questionType === opt.value
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                          : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:border-[var(--color-border-light)]'
+                        }
+                      `}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Count */}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-[var(--color-text-secondary)]">
+                  Number of Questions: <span className="text-[var(--color-accent)] font-bold">{count}</span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    value={count}
+                    onChange={e => setCount(parseInt(e.target.value))}
+                    className="flex-1 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                  <div className="flex gap-1">
+                    {[1, 3, 5, 10].map(n => (
+                      <button
+                        key={n}
+                        onClick={() => setCount(n)}
+                        className={`text-xs px-2 py-1 rounded-md border transition-all ${
+                          count === n
+                            ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)] text-[var(--color-accent)]'
+                            : 'border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-border-light)]'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Info box */}
+              <div className="p-3.5 rounded-xl bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-xs text-[var(--color-text-muted)] space-y-1">
+                <p className="font-medium text-[var(--color-text-secondary)]">Powered by OpenRouter via LiteLLM</p>
+                <p>Questions are validated for neutrality and bias before being shown. You can review and select which ones to add.</p>
+              </div>
+            </div>
+          ) : (
+            /* ── Review Step ── */
+            <div className="space-y-4">
+              {/* Select all toolbar */}
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={toggleAll}
+                  className="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
+                >
+                  {selected.size === candidates.filter((_, i) => !addedIdx.has(i)).length && selected.size > 0
+                    ? <CheckSquare className="w-4 h-4 text-[var(--color-accent)]" />
+                    : <Square className="w-4 h-4" />
+                  }
+                  {selected.size > 0 ? `${selected.size} selected` : 'Select all'}
+                </button>
+                <span className="text-xs text-[var(--color-text-muted)]">
+                  {addedIdx.size} of {candidates.length} added
+                </span>
+              </div>
+
+              {/* Candidates */}
+              <div className="space-y-3">
+                {candidates.map((c, idx) => {
+                  const isAdded = addedIdx.has(idx)
+                  const isAdding = addingIdx.has(idx)
+                  const isSel = selected.has(idx)
+
+                  return (
+                    <div
+                      key={idx}
+                      onClick={() => !isAdded && toggleSelect(idx)}
+                      className={`
+                        relative p-4 rounded-xl border transition-all cursor-pointer select-none
+                        ${isAdded
+                          ? 'border-emerald-500/40 bg-emerald-500/5 opacity-60 cursor-default'
+                          : isSel
+                            ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]/30'
+                            : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:border-[var(--color-border-light)]'
+                        }
+                      `}
+                    >
+                      <div className="flex items-start gap-3">
+                        {/* Checkbox */}
+                        <div className="flex-shrink-0 mt-0.5">
+                          {isAdded ? (
+                            <Check className="w-4 h-4 text-emerald-500" />
+                          ) : isAdding ? (
+                            <div className="w-4 h-4 border-2 border-[var(--color-accent)] border-t-transparent rounded-full animate-spin" />
+                          ) : isSel ? (
+                            <CheckSquare className="w-4 h-4 text-[var(--color-accent)]" />
+                          ) : (
+                            <Square className="w-4 h-4 text-[var(--color-text-muted)]" />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          {/* Badges */}
+                          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium capitalize ${
+                              c.type === 'single_select' ? 'bg-emerald-500/15 text-emerald-400' :
+                              c.type === 'multi_select' ? 'bg-blue-500/15 text-blue-400' :
+                              'bg-purple-500/15 text-purple-400'
+                            }`}>
+                              {c.type.replace(/_/g, ' ')}
+                            </span>
+                            {c.validation_status === 'valid' ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-400">
+                                ✓ Valid
+                              </span>
+                            ) : (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-400">
+                                ⚠ Review
+                              </span>
+                            )}
+                            {isAdded && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-500">
+                                Added to survey
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Question text */}
+                          <p className="text-sm font-medium text-[var(--color-text-primary)] leading-snug">{c.text}</p>
+
+                          {/* Options */}
+                          {c.options && c.options.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {c.options.map((opt, oi) => (
+                                <span
+                                  key={oi}
+                                  className="text-xs px-2 py-0.5 rounded-full bg-[var(--color-bg-primary)] border border-[var(--color-border)] text-[var(--color-text-secondary)]"
+                                >
+                                  {opt}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Validation notes */}
+                          {c.validation_notes && (
+                            <p className="mt-1.5 text-[11px] text-amber-400 flex items-center gap-1">
+                              <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                              {c.validation_notes}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-[var(--color-border)] flex items-center justify-between gap-2 flex-shrink-0 bg-[var(--color-bg-tertiary)]">
+          <div>
+            {step === 'review' && (
+              <button
+                onClick={() => setStep('config')}
+                className="text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors flex items-center gap-1"
+              >
+                <ChevronDown className="w-3.5 h-3.5 rotate-90" />
+                Back
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {step === 'review' && addedIdx.size > 0 ? 'Done' : 'Cancel'}
+            </Button>
+            {step === 'config' ? (
+              <Button
+                size="sm"
+                onClick={handleGenerate}
+                loading={isGenerating}
+                disabled={!topic.trim() || isGenerating}
+              >
+                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                Generate {count} Question{count !== 1 ? 's' : ''}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={handleAddSelected}
+                disabled={pendingSelected.length === 0 || addingIdx.size > 0}
+                loading={addingIdx.size > 0}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1.5" />
+                Add {pendingSelected.length} Selected
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Response Detail Modal ───────────────────────────────────────────────────
 interface ResponseDetailModalProps {
   responseId: number
@@ -392,6 +766,7 @@ function SurveyDetail() {
   const [activeTab, setActiveTab] = useState('questions')
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null)
   const [isAddingNew, setIsAddingNew] = useState(false)
+  const [isAIGenerating, setIsAIGenerating] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [selectedResponseId, setSelectedResponseId] = useState<number | null>(null)
 
@@ -464,7 +839,7 @@ function SurveyDetail() {
                 </p>
               </div>
               <div className="flex space-x-3">
-                <Button variant="secondary" size="sm">
+                <Button variant="secondary" size="sm" onClick={() => setIsAIGenerating(true)}>
                   <Sparkles className="w-4 h-4 mr-2" />
                   Generate with AI
                 </Button>
@@ -621,6 +996,15 @@ function SurveyDetail() {
           isLoading={isAdding}
           onSave={handleSaveAdd}
           onClose={() => setIsAddingNew(false)}
+        />
+      )}
+
+      {/* ── AI Generate Modal ── */}
+      {isAIGenerating && (
+        <AIGenerateModal
+          surveyId={id}
+          currentQuestionCount={survey.questions?.length ?? 0}
+          onClose={() => setIsAIGenerating(false)}
         />
       )}
 

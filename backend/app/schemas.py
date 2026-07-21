@@ -147,6 +147,30 @@ class QuestionCandidate(BaseModel):
     validation_notes: Optional[str] = None
 
 
+# --- AI Branch Logic Suggestion ---
+class QuestionSummary(BaseModel):
+    id: int
+    text: str
+    type: str
+    options: Optional[list[str]] = None
+
+
+class BranchSuggestionRequest(BaseModel):
+    questions: list[QuestionSummary]
+
+
+class BranchConditionSuggestion(BaseModel):
+    operator: str   # equals | not_equals | contains
+    value: str
+
+
+class BranchSuggestion(BaseModel):
+    from_question_id: int
+    condition: BranchConditionSuggestion
+    to_question_id: int
+    rationale: str
+
+
 # --- Anonymization ---
 class AnonymizedRecordResponse(BaseModel):
     id: int
