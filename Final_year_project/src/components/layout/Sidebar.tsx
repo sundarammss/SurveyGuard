@@ -6,8 +6,7 @@ import {
   ShieldAlert,
   BarChart3,
   LogOut,
-  Lock,
-  UploadCloud,
+  ShieldCheck,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
@@ -23,9 +22,8 @@ export function Sidebar() {
   const adminLinks = [
     { to: '/admin', icon: LayoutDashboard, label: 'Dashboard' },
     { to: '/admin/surveys', icon: ClipboardList, label: 'Surveys' },
-    { to: '/admin/datasets', icon: UploadCloud, label: 'External Datasets' },
+    { to: '/admin/anonymization', icon: ShieldCheck, label: 'Anonymization' },
     { to: '/admin/fraud', icon: ShieldAlert, label: 'Fraud Detection' },
-    { to: '/admin/anonymization/1', icon: Lock, label: 'Data Protection' },
     { to: '/admin/analytics', icon: BarChart3, label: 'Analytics' },
   ]
 

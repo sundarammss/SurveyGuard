@@ -22,12 +22,14 @@ import { Route as LoginAdminRouteImport } from './routes/login/admin'
 import { Route as AdminSurveysIndexRouteImport } from './routes/admin/surveys/index'
 import { Route as AdminFraudIndexRouteImport } from './routes/admin/fraud/index'
 import { Route as AdminDatasetsIndexRouteImport } from './routes/admin/datasets/index'
+import { Route as AdminAnonymizationIndexRouteImport } from './routes/admin/anonymization/index'
 import { Route as AdminAnalyticsIndexRouteImport } from './routes/admin/analytics/index'
 import { Route as EnumeratorSurveysSurveyIdRouteImport } from './routes/enumerator/surveys/$surveyId'
 import { Route as AdminSurveysNewRouteImport } from './routes/admin/surveys/new'
 import { Route as AdminSurveysSurveyIdRouteImport } from './routes/admin/surveys/$surveyId'
 import { Route as AdminFraudScoreIdRouteImport } from './routes/admin/fraud/$scoreId'
 import { Route as AdminAnonymizationSurveyIdRouteImport } from './routes/admin/anonymization/$surveyId'
+import { Route as AdminDatasetsDatasetIdSyntheticDemoRouteImport } from './routes/admin/datasets/$datasetId/synthetic-demo'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -94,6 +96,11 @@ const AdminDatasetsIndexRoute = AdminDatasetsIndexRouteImport.update({
   path: '/datasets/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminAnonymizationIndexRoute = AdminAnonymizationIndexRouteImport.update({
+  id: '/anonymization/',
+  path: '/anonymization/',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminAnalyticsIndexRoute = AdminAnalyticsIndexRouteImport.update({
   id: '/analytics/',
   path: '/analytics/',
@@ -126,6 +133,12 @@ const AdminAnonymizationSurveyIdRoute =
     path: '/anonymization/$surveyId',
     getParentRoute: () => AdminRoute,
   } as any)
+const AdminDatasetsDatasetIdSyntheticDemoRoute =
+  AdminDatasetsDatasetIdSyntheticDemoRouteImport.update({
+    id: '/datasets/$datasetId/synthetic-demo',
+    path: '/datasets/$datasetId/synthetic-demo',
+    getParentRoute: () => AdminRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -144,9 +157,11 @@ export interface FileRoutesByFullPath {
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
+  '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
+  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -162,9 +177,11 @@ export interface FileRoutesByTo {
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics': typeof AdminAnalyticsIndexRoute
+  '/admin/anonymization': typeof AdminAnonymizationIndexRoute
   '/admin/datasets': typeof AdminDatasetsIndexRoute
   '/admin/fraud': typeof AdminFraudIndexRoute
   '/admin/surveys': typeof AdminSurveysIndexRoute
+  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -184,9 +201,11 @@ export interface FileRoutesById {
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
+  '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
+  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -207,9 +226,11 @@ export interface FileRouteTypes {
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics/'
+    | '/admin/anonymization/'
     | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
+    | '/admin/datasets/$datasetId/synthetic-demo'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -225,9 +246,11 @@ export interface FileRouteTypes {
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics'
+    | '/admin/anonymization'
     | '/admin/datasets'
     | '/admin/fraud'
     | '/admin/surveys'
+    | '/admin/datasets/$datasetId/synthetic-demo'
   id:
     | '__root__'
     | '/'
@@ -246,9 +269,11 @@ export interface FileRouteTypes {
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/admin/analytics/'
+    | '/admin/anonymization/'
     | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
+    | '/admin/datasets/$datasetId/synthetic-demo'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -351,6 +376,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDatasetsIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/anonymization/': {
+      id: '/admin/anonymization/'
+      path: '/anonymization'
+      fullPath: '/admin/anonymization/'
+      preLoaderRoute: typeof AdminAnonymizationIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/analytics/': {
       id: '/admin/analytics/'
       path: '/analytics'
@@ -393,6 +425,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAnonymizationSurveyIdRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/datasets/$datasetId/synthetic-demo': {
+      id: '/admin/datasets/$datasetId/synthetic-demo'
+      path: '/datasets/$datasetId/synthetic-demo'
+      fullPath: '/admin/datasets/$datasetId/synthetic-demo'
+      preLoaderRoute: typeof AdminDatasetsDatasetIdSyntheticDemoRouteImport
+      parentRoute: typeof AdminRoute
+    }
   }
 }
 
@@ -403,9 +442,11 @@ interface AdminRouteChildren {
   AdminSurveysSurveyIdRoute: typeof AdminSurveysSurveyIdRoute
   AdminSurveysNewRoute: typeof AdminSurveysNewRoute
   AdminAnalyticsIndexRoute: typeof AdminAnalyticsIndexRoute
+  AdminAnonymizationIndexRoute: typeof AdminAnonymizationIndexRoute
   AdminDatasetsIndexRoute: typeof AdminDatasetsIndexRoute
   AdminFraudIndexRoute: typeof AdminFraudIndexRoute
   AdminSurveysIndexRoute: typeof AdminSurveysIndexRoute
+  AdminDatasetsDatasetIdSyntheticDemoRoute: typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
@@ -415,9 +456,12 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminSurveysSurveyIdRoute: AdminSurveysSurveyIdRoute,
   AdminSurveysNewRoute: AdminSurveysNewRoute,
   AdminAnalyticsIndexRoute: AdminAnalyticsIndexRoute,
+  AdminAnonymizationIndexRoute: AdminAnonymizationIndexRoute,
   AdminDatasetsIndexRoute: AdminDatasetsIndexRoute,
   AdminFraudIndexRoute: AdminFraudIndexRoute,
   AdminSurveysIndexRoute: AdminSurveysIndexRoute,
+  AdminDatasetsDatasetIdSyntheticDemoRoute:
+    AdminDatasetsDatasetIdSyntheticDemoRoute,
 }
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)

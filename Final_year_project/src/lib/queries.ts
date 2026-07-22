@@ -27,6 +27,7 @@ import type {
   UploadedDataset,
   DatasetUploadResponse,
   DatasetColumnMappingItem,
+  SyntheticDemoResult,
 } from './schemas';
 
 // =======================================
@@ -469,3 +470,12 @@ export function usePurgeDataset() {
   });
 }
 
+// =======================================
+// Synthetic Distribution Demo
+// =======================================
+export function useSyntheticDemo(datasetId: number) {
+  return useMutation({
+    mutationFn: (epsilon: number) =>
+      api.post<SyntheticDemoResult>(`/api/datasets/${datasetId}/synthetic-demo`, { epsilon }),
+  });
+}
