@@ -38,4 +38,4 @@ celery_app.conf.update(
     result_expires=3600,
 )
 
-celery_app.autodiscover_tasks(["app.services.anonymization"])
+celery_app.autodiscover_tasks(["app.services.anonymization", "app.services.fraud_detection"])

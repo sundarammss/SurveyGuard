@@ -94,11 +94,25 @@ export const answerSubmissionSchema = z.object({
 });
 export type AnswerSubmission = z.infer<typeof answerSubmissionSchema>;
 
+export const questionTimingSchema = z.object({
+  question_id: z.number(),
+  duration_ms: z.number(),
+});
+export type QuestionTiming = z.infer<typeof questionTimingSchema>;
+
 export const responseSubmissionSchema = z.object({
-  duration_seconds: z.number(),
-  gps_lat: z.number(),
-  gps_lng: z.number(),
+  duration_seconds: z.number().optional(),
+  gps_lat: z.number().nullable().optional(),
+  gps_lng: z.number().nullable().optional(),
   answers: z.array(answerSubmissionSchema),
+  // Paradata additions:
+  question_timings: z.array(questionTimingSchema).optional(),
+  gps_start_lat: z.number().nullable().optional(),
+  gps_start_lng: z.number().nullable().optional(),
+  gps_end_lat: z.number().nullable().optional(),
+  gps_end_lng: z.number().nullable().optional(),
+  gps_available: z.boolean().optional(),
+  total_duration_ms: z.number().optional(),
 });
 export type ResponseSubmissionInput = z.infer<typeof responseSubmissionSchema>;
 

@@ -1,10 +1,11 @@
 import { setup, assign, enqueueActions } from 'xstate'
-import type { Question, BranchRule } from './schemas'
+import type { Question, BranchRule, QuestionTiming } from './schemas'
 
 export interface SurveyContext {
   currentAnswers: Record<number, string>
   perQuestionTimings: Record<number, number>
   questionStartTimes: Record<number, number>
+  questionTimings: QuestionTiming[]
 }
 
 export type SurveyEvent = 
@@ -14,7 +15,11 @@ export type SurveyEvent =
 export function createSurveyMachine(
   questions: Question[],
   branchRules: BranchRule[],
-  onComplete: (answers: Record<number, string>, timings: Record<number, number>) => void
+  onComplete: (
+    answers: Record<number, string>,
+    timings: Record<number, number>,
+    questionTimings: QuestionTiming[]
+  ) => void
 ) {
   const sortedQuestions = [...questions].sort((a, b) => a.order - b.order)
   const questionIds = new Set(questions.map(q => q.id))
@@ -29,12 +34,30 @@ export function createSurveyMachine(
     const isLast = index === sortedQuestions.length - 1
     const nextQuestion = isLast ? null : sortedQuestions[index + 1]
     const rules = validRules.filter(r => r.from_question_id === q.id)
+
+    const recordTimingAction = assign(({ context }: { context: SurveyContext }) => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const startTime = context.questionStartTimes[q.id] || now
+      const duration_ms = Math.max(0, Math.round(now - startTime))
+      const duration_sec = duration_ms / 1000
+
+      return {
+        perQuestionTimings: {
+          ...context.perQuestionTimings,
+          [q.id]: (context.perQuestionTimings[q.id] || 0) + duration_sec
+        },
+        questionTimings: [
+          ...context.questionTimings,
+          { question_id: q.id, duration_ms }
+        ]
+      }
+    })
     
     states[`q_${q.id}`] = {
       entry: assign({
         questionStartTimes: ({ context }) => ({
           ...context.questionStartTimes,
-          [q.id]: Date.now()
+          [q.id]: typeof performance !== 'undefined' ? performance.now() : Date.now()
         })
       }),
       on: {
@@ -80,30 +103,12 @@ export function createSurveyMachine(
                   default: return false
                 }
               },
-              actions: assign({
-                perQuestionTimings: ({ context }) => {
-                  const startTime = context.questionStartTimes[q.id] || Date.now()
-                  const duration = (Date.now() - startTime) / 1000
-                  return {
-                    ...context.perQuestionTimings,
-                    [q.id]: (context.perQuestionTimings[q.id] || 0) + duration
-                  }
-                }
-              })
+              actions: recordTimingAction
             }
           }),
           {
             target: nextQuestion ? `q_${nextQuestion.id}` : 'completed',
-            actions: assign({
-              perQuestionTimings: ({ context }) => {
-                const startTime = context.questionStartTimes[q.id] || Date.now()
-                const duration = (Date.now() - startTime) / 1000
-                return {
-                  ...context.perQuestionTimings,
-                  [q.id]: (context.perQuestionTimings[q.id] || 0) + duration
-                }
-              }
-            })
+            actions: recordTimingAction
           }
         ]
       }
@@ -113,7 +118,7 @@ export function createSurveyMachine(
   states['completed'] = {
     type: 'final',
     entry: enqueueActions(({ context }) => {
-      onComplete(context.currentAnswers, context.perQuestionTimings)
+      onComplete(context.currentAnswers, context.perQuestionTimings, context.questionTimings)
     })
   }
 
@@ -128,7 +133,8 @@ export function createSurveyMachine(
     context: {
       currentAnswers: {},
       perQuestionTimings: {},
-      questionStartTimes: {}
+      questionStartTimes: {},
+      questionTimings: []
     },
     states
   })

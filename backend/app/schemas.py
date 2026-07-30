@@ -82,11 +82,24 @@ class AnswerSubmission(BaseModel):
     answer_duration_seconds: float = 0.0
 
 
+class QuestionTimingInput(BaseModel):
+    question_id: int
+    duration_ms: float
+
+
 class ResponseSubmission(BaseModel):
-    duration_seconds: float
-    gps_lat: float
-    gps_lng: float
+    duration_seconds: Optional[float] = None
+    gps_lat: Optional[float] = None
+    gps_lng: Optional[float] = None
     answers: list[AnswerSubmission]
+    # Paradata additions
+    question_timings: Optional[list[QuestionTimingInput]] = None
+    gps_start_lat: Optional[float] = None
+    gps_start_lng: Optional[float] = None
+    gps_end_lat: Optional[float] = None
+    gps_end_lng: Optional[float] = None
+    gps_available: Optional[bool] = None
+    total_duration_ms: Optional[int] = None
 
 
 class AnswerResponse(BaseModel):

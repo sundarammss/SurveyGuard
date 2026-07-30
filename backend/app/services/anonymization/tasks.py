@@ -33,6 +33,7 @@ from app.models import AnonymizationRun, AnonymizedResponse, Response, Answer, Q
 from app.services.anonymization.generalizers import (
     generalize_gps,
     bucket_duration,
+    bucket_numeric,
     date_only,
     compute_equivalence_key,
 )
@@ -177,15 +178,29 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
         if not run:
             raise ValueError(f"Run {run_id} not found")
 
-        existing = {
-            row[0]
-            for row in db.query(AnonymizedResponse.original_response_id)
-            .filter(
-                AnonymizedResponse.run_id == run_id,
-                AnonymizedResponse.original_response_id.in_(response_ids),
-            )
-            .all()
-        }
+        # Idempotency check — query differs by source type:
+        # - Survey runs: keyed by original_response_id (FK to responses)
+        # - Dataset runs: keyed by dataset_row_id (plain integer, no FK)
+        if run.source_type == "uploaded_dataset":
+            existing = {
+                row[0]
+                for row in db.query(AnonymizedResponse.dataset_row_id)
+                .filter(
+                    AnonymizedResponse.run_id == run_id,
+                    AnonymizedResponse.dataset_row_id.in_(response_ids),
+                )
+                .all()
+            }
+        else:
+            existing = {
+                row[0]
+                for row in db.query(AnonymizedResponse.original_response_id)
+                .filter(
+                    AnonymizedResponse.run_id == run_id,
+                    AnonymizedResponse.original_response_id.in_(response_ids),
+                )
+                .all()
+            }
 
         new_records: list[AnonymizedResponse] = []
         newly_processed_ids: list[int] = []
@@ -205,6 +220,26 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
                 .filter(UploadedDatasetRow.id.in_(response_ids))
                 .all()
             )
+
+            # Per-batch value-consistency cache: (col_lower::raw_val) → (anon_val, failed)
+            # Guarantees identical raw values always produce identical anonymized values
+            # within a batch, and eliminates redundant Presidio HTTP calls.
+            _anon_cache: dict[str, tuple[Any, bool]] = {}
+
+            # Determine which quasi-identifier columns are numeric for bucketing
+            _numeric_qi_cols: set[str] = set()
+            for col_name, role in col_roles.items():
+                if role == "quasi_identifier":
+                    # Probe first non-null value in this batch to detect numeric type
+                    for d_row in dataset_rows:
+                        probe = (d_row.raw_data or {}).get(col_name)
+                        if probe is not None:
+                            try:
+                                float(probe)
+                                _numeric_qi_cols.add(col_name)
+                            except (TypeError, ValueError):
+                                pass
+                            break
 
             for d_row in dataset_rows:
                 if d_row.id in existing:
@@ -235,92 +270,63 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
                     is_pii_col = any(
                         k in col_lower
                         for k in (
-                            "name",
-                            "email",
-                            "phone",
-                            "mobile",
-                            "contact",
-                            "tele",
-                            "dob",
-                            "birth",
-                            "address",
-                            "location",
-                            "street",
-                            "aadhaar",
-                            "aadhar",
-                            "pan",
-                            "passport",
-                            "driver",
-                            "license",
-                            "dl",
+                            "name", "email", "phone", "mobile", "contact", "tele",
+                            "dob", "birth", "address", "location", "street",
+                            "aadhaar", "aadhar", "pan", "passport",
+                            "driver", "license", "dl",
                         )
                     )
 
                     if role == "direct_identifier":
                         # Dropped completely from anonymized payload
-                        logger.info("Dropping direct_identifier column '%s'", col_name)
+                        logger.debug("Dropping direct_identifier column '%s'", col_name)
                         continue
+
                     elif role == "free_text":
-                        anon_val, failed = anonymize_column_value(col_name, val)
-                        logger.info(
-                            "Anonymized free_text column '%s': '%s' -> '%s' (failed=%s)",
-                            col_name, val, anon_val, failed
-                        )
+                        # Pass the shared cache so identical values hit Presidio once
+                        anon_val, failed = anonymize_column_value(col_name, val, _cache=_anon_cache)
                         payload[col_name] = anon_val
                         if failed:
                             any_redaction_failed = True
+
                     elif role in ("gps_lat", "gps_lon"):
-                        # Already generalized above
+                        # Already generalized above via the lat/lon pair logic
                         pass
+
                     elif role == "date":
-                        d_gen = date_only(val)
+                        d_gen = date_only(val)  # now handles ISO strings
                         payload[col_name + "_date"] = str(d_gen) if d_gen else None
                         quasi_dict[col_name + "_date"] = str(d_gen) if d_gen else "None"
-                        logger.info(
-                            "Processed date column '%s': '%s' -> '%s'",
-                            col_name, val, d_gen
-                        )
+
                     elif role == "duration_seconds":
-                        dur_b = bucket_duration(val)
+                        dur_b = bucket_duration(val)  # now handles string-typed numbers
                         payload[col_name + "_bucket"] = dur_b
                         quasi_dict[col_name + "_bucket"] = dur_b
-                        logger.info(
-                            "Processed duration column '%s': '%s' -> '%s'",
-                            col_name, val, dur_b
-                        )
+
                     elif role == "quasi_identifier":
                         if is_pii_col:
-                            anon_val, failed = anonymize_column_value(col_name, val)
+                            anon_val, failed = anonymize_column_value(col_name, val, _cache=_anon_cache)
                             payload[col_name] = anon_val
                             if failed:
                                 any_redaction_failed = True
-                            logger.info(
-                                "Anonymized quasi_identifier column (PII detection) '%s': '%s' -> '%s' (failed=%s)",
-                                col_name, val, anon_val, failed
-                            )
+                        elif col_name in _numeric_qi_cols:
+                            # Generalise numeric quasi-identifiers into ranges for better
+                            # k-anonymity grouping (e.g. Age=25 → '20-30')
+                            bucketed = bucket_numeric(val, bucket_size=10)
+                            payload[col_name] = bucketed
+                            quasi_dict[col_name] = bucketed
                         else:
                             payload[col_name] = val
-                            logger.info(
-                                "Passed through quasi_identifier column '%s': '%s'",
-                                col_name, val
-                            )
-                        quasi_dict[col_name] = str(val) if val is not None else "None"
+                            quasi_dict[col_name] = str(val) if val is not None else "None"
+
                     elif role in ("sensitive", "ignore"):
                         if is_pii_col:
-                            anon_val, failed = anonymize_column_value(col_name, val)
+                            anon_val, failed = anonymize_column_value(col_name, val, _cache=_anon_cache)
                             payload[col_name] = anon_val
                             if failed:
                                 any_redaction_failed = True
-                            logger.info(
-                                "Anonymized sensitive/ignore column (PII detection) '%s': '%s' -> '%s' (failed=%s)",
-                                col_name, val, anon_val, failed
-                            )
                         else:
                             payload[col_name] = val
-                            logger.info(
-                                "Passed through sensitive/ignore column '%s': '%s'",
-                                col_name, val
-                            )
 
                 payload["any_redaction_failed"] = any_redaction_failed
 
@@ -330,7 +336,8 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
                 new_records.append(
                     AnonymizedResponse(
                         run_id=run_id,
-                        original_response_id=d_row.id,
+                        original_response_id=None,      # NULL — not a survey response
+                        dataset_row_id=d_row.id,         # correct column for dataset rows
                         anonymized_payload=json.dumps(payload),
                         equivalence_class_key=eq_key,
                     )
@@ -412,17 +419,37 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
                 )
                 newly_processed_ids.append(resp.id)
 
-        # Commit in a single transaction
+        # Commit in a single transaction.  If there's a conflict (e.g. Celery
+        # retry race), fall back to inserting one row at a time so that only
+        # the duplicate is skipped instead of the entire batch being lost.
         if new_records:
-            db.add_all(new_records)
-            db.commit()
+            try:
+                db.add_all(new_records)
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                logger.warning(
+                    "Bulk insert conflict in run %d — falling back to per-row insert",
+                    run_id,
+                )
+                # Per-row fallback: skip rows that are already present
+                for record in new_records:
+                    try:
+                        db.add(record)
+                        db.commit()
+                    except IntegrityError:
+                        db.rollback()  # skip this one duplicate
+                    except Exception:
+                        db.rollback()
+                        raise
 
         # Increment Redis counter only for records we actually inserted
         if newly_processed_ids:
             r.incrby(_progress_key(run_id), len(newly_processed_ids))
 
     except IntegrityError:
-        # Race condition: another worker inserted the same row — safe to ignore
+        # Should rarely reach here after the per-row fallback above,
+        # but guard anyway to avoid crashing the worker.
         db.rollback()
         logger.warning("Integrity error in run %d batch — likely a duplicate insert during retry", run_id)
     except Exception as exc:
@@ -455,15 +482,53 @@ def compute_k_anonymity(self, run_id: int) -> None:
 
         violating_keys = [k for k, cnt in key_counts.items() if cnt < run.k_threshold]
 
-        if violating_keys:
+        # ----------------------------------------------------------------
+        # L-diversity enforcement (if threshold is set)
+        # ----------------------------------------------------------------
+        l_violating_keys: list[str] = []
+        if run.l_diversity_threshold and run.l_diversity_threshold >= 2:
+            l = run.l_diversity_threshold
+            # Group by equivalence key and count distinct sensitive values
+            all_rows = (
+                db.query(AnonymizedResponse.equivalence_class_key, AnonymizedResponse.anonymized_payload)
+                .filter(AnonymizedResponse.run_id == run_id)
+                .all()
+            )
+            from collections import defaultdict
+            key_to_sensitive: dict[str, set] = defaultdict(set)
+            for eq_key, payload_str in all_rows:
+                if eq_key == "SUPPRESSED":
+                    continue
+                try:
+                    payload = json.loads(payload_str)
+                    # Use the first 'sensitive' value we can find in the payload
+                    sensitive_val = payload.get("sensitive_value") or payload.get("answers")
+                    if sensitive_val is not None:
+                        key_to_sensitive[eq_key].add(str(sensitive_val)[:64])
+                except Exception:
+                    pass
+            l_violating_keys = [
+                k for k, vals in key_to_sensitive.items()
+                if len(vals) < l and k not in violating_keys
+            ]
+            if l_violating_keys:
+                logger.info(
+                    "Run %d: %d equivalence classes fail l-diversity (l=%d)",
+                    run_id, len(l_violating_keys), l,
+                )
+
+        all_violating = list(set(violating_keys + l_violating_keys))
+
+        if all_violating:
             logger.info(
-                "Run %d: %d equivalence classes below k=%d, coarsening...",
+                "Run %d: %d equivalence classes require coarsening (k violations=%d, l violations=%d)",
                 run_id,
+                len(all_violating),
                 len(violating_keys),
-                run.k_threshold,
+                len(l_violating_keys),
             )
             chain(
-                coarsen_and_reprocess.si(run_id, violating_keys, pass_number=1).set(
+                coarsen_and_reprocess.si(run_id, all_violating, pass_number=1).set(
                     link_error=mark_run_failed.s(run_id=run_id)
                 ),
                 finalize_run.si(run_id).set(

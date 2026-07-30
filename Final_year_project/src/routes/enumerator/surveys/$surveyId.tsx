@@ -11,6 +11,9 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { createSurveyMachine } from '@/lib/survey-machine'
 import { useSurvey, useSubmitResponse } from '@/lib/queries'
 
+import { requestGpsPermission, type GpsCoordinates } from '@/lib/geolocation'
+import type { QuestionTiming } from '@/lib/schemas'
+
 export const Route = createFileRoute('/enumerator/surveys/$surveyId')({
   component: SurveyExecution,
 })
@@ -27,8 +30,19 @@ function SurveyExecution() {
   const submitRef = useRef(submitResponse)
   submitRef.current = submitResponse
 
+  const gpsStartRef = useRef<GpsCoordinates | null>(null)
+  const startTimeRef = useRef<number>(Date.now())
+
   const [state, setState] = useState<any>(undefined)
   const [machineError, setMachineError] = useState<string | null>(null)
+
+  // Capture gps_start as soon as component mounts / survey starts
+  useEffect(() => {
+    startTimeRef.current = Date.now()
+    requestGpsPermission().then((pos) => {
+      gpsStartRef.current = pos
+    })
+  }, [id])
 
   useEffect(() => {
     if (!survey?.questions || survey.questions.length === 0 || actorRef.current) return
@@ -37,13 +51,20 @@ function SurveyExecution() {
       const machine = createSurveyMachine(
         survey.questions as any,
         (survey as any).branch_rules || [],
-        (answers: Record<number, string>, timings: Record<number, number>) => {
-          const duration = Object.values(timings).reduce((a: any, b: any) => a + b, 0) as number
-          
-          const baseLat = 12.9716
-          const baseLng = 77.5946
-          const lat = baseLat + (Math.random() - 0.5) * 0.01
-          const lng = baseLng + (Math.random() - 0.5) * 0.01
+        async (
+          answers: Record<number, string>,
+          timings: Record<number, number>,
+          questionTimings: QuestionTiming[]
+        ) => {
+          const total_duration_ms = Math.max(0, Date.now() - startTimeRef.current)
+          const duration_seconds = total_duration_ms / 1000
+
+          const gpsEnd = await requestGpsPermission()
+          const gpsStart = gpsStartRef.current
+          const gpsAvailable = !!(gpsStart || gpsEnd)
+
+          const lat = gpsEnd?.lat ?? gpsStart?.lat ?? null
+          const lng = gpsEnd?.lng ?? gpsStart?.lng ?? null
           
           const formattedAnswers = Object.entries(answers).map(([qId, val]) => ({
             question_id: parseInt(qId),
@@ -52,10 +73,17 @@ function SurveyExecution() {
           }))
           
           submitRef.current({
-            duration_seconds: duration,
+            duration_seconds,
             gps_lat: lat,
             gps_lng: lng,
-            answers: formattedAnswers
+            answers: formattedAnswers,
+            question_timings: questionTimings,
+            gps_start_lat: gpsStart?.lat ?? null,
+            gps_start_lng: gpsStart?.lng ?? null,
+            gps_end_lat: gpsEnd?.lat ?? null,
+            gps_end_lng: gpsEnd?.lng ?? null,
+            gps_available: gpsAvailable,
+            total_duration_ms
           })
         }
       )
@@ -200,21 +228,38 @@ function SurveyExecution() {
               <Button variant="secondary" onClick={() => navigate({ to: '/enumerator' })}>
                 Return to Dashboard
               </Button>
-              <Button onClick={() => {
+              <Button onClick={async () => {
                 const ctx = actorRef.current?.getSnapshot()?.context
                 const currentAnswers = ctx?.currentAnswers || {}
                 const timings = ctx?.perQuestionTimings || {}
-                const duration = Object.values(timings).reduce((a: any, b: any) => a + b, 0) as number
+                const questionTimings = ctx?.questionTimings || []
+                const total_duration_ms = Math.max(0, Date.now() - startTimeRef.current)
+                const duration_seconds = total_duration_ms / 1000
+
+                const gpsEnd = await requestGpsPermission()
+                const gpsStart = gpsStartRef.current
+                const gpsAvailable = !!(gpsStart || gpsEnd)
+                const lat = gpsEnd?.lat ?? gpsStart?.lat ?? null
+                const lng = gpsEnd?.lng ?? gpsStart?.lng ?? null
+
                 const formattedAnswers = Object.entries(currentAnswers).map(([qId, val]) => ({
                   question_id: parseInt(qId),
                   value: val as string,
                   answer_duration_seconds: timings[parseInt(qId)] || 0
                 }))
+
                 submitResponse({
-                  duration_seconds: duration,
-                  gps_lat: 12.9716 + (Math.random() - 0.5) * 0.01,
-                  gps_lng: 77.5946 + (Math.random() - 0.5) * 0.01,
-                  answers: formattedAnswers
+                  duration_seconds,
+                  gps_lat: lat,
+                  gps_lng: lng,
+                  answers: formattedAnswers,
+                  question_timings: questionTimings,
+                  gps_start_lat: gpsStart?.lat ?? null,
+                  gps_start_lng: gpsStart?.lng ?? null,
+                  gps_end_lat: gpsEnd?.lat ?? null,
+                  gps_end_lng: gpsEnd?.lng ?? null,
+                  gps_available: gpsAvailable,
+                  total_duration_ms
                 })
               }}>
                 <RotateCcw className="w-4 h-4" />

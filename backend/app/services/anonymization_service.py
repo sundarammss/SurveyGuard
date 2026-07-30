@@ -57,8 +57,8 @@ def anonymize_responses(survey_id: int, db: Session) -> dict[str, Any]:
 
     Generalizations applied:
     - GPS: round lat/lng to 1 decimal place
-    - Duration: bucket into ranges
-    - Free text: truncate to 50 chars + [REDACTED]
+    - Duration: bucket into ranges (0-5 min, 5-10 min, etc.)
+    - Free text: redacted via Presidio + India-specific regex pass
     - Timestamps: round to date only
 
     Args:

@@ -11,6 +11,10 @@ from app.auth import get_current_user, require_role
 router = APIRouter(prefix="/api", tags=["Responses"])
 
 
+import json
+from app.services.fraud_detection.tasks import score_new_response
+
+
 @router.post("/surveys/{survey_id}/responses", response_model=ResponseResponse, status_code=status.HTTP_201_CREATED)
 def submit_response(
     survey_id: int,
@@ -18,12 +22,14 @@ def submit_response(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Submit a survey response with answers."""
+    """Submit a survey response with answers and paradata."""
     survey = db.query(Survey).filter(Survey.id == survey_id).first()
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found")
     if not survey.is_active:
         raise HTTPException(status_code=400, detail="Survey is not active")
+
+    timings_json = json.dumps([t.model_dump() for t in body.question_timings]) if body.question_timings else None
 
     response = Response(
         survey_id=survey_id,
@@ -31,6 +37,13 @@ def submit_response(
         duration_seconds=body.duration_seconds,
         gps_lat=body.gps_lat,
         gps_lng=body.gps_lng,
+        gps_start_lat=body.gps_start_lat,
+        gps_start_lng=body.gps_start_lng,
+        gps_end_lat=body.gps_end_lat,
+        gps_end_lng=body.gps_end_lng,
+        gps_available=body.gps_available if body.gps_available is not None else False,
+        total_duration_ms=body.total_duration_ms,
+        question_timings_json=timings_json,
     )
     db.add(response)
     db.flush()
@@ -46,6 +59,14 @@ def submit_response(
 
     db.commit()
     db.refresh(response)
+
+    # Asynchronous background fraud scoring
+    try:
+        score_new_response.delay(response.id)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to queue score_new_response task: %s", exc)
+
     return ResponseResponse(
         id=response.id,
         survey_id=response.survey_id,

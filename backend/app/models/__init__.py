@@ -79,6 +79,15 @@ class Response(Base):
     gps_lat = Column(Float, nullable=True)
     gps_lng = Column(Float, nullable=True)
 
+    # Paradata fields
+    gps_start_lat = Column(Float, nullable=True)
+    gps_start_lng = Column(Float, nullable=True)
+    gps_end_lat = Column(Float, nullable=True)
+    gps_end_lng = Column(Float, nullable=True)
+    gps_available = Column(Boolean, default=False, nullable=False)
+    total_duration_ms = Column(Integer, nullable=True)
+    question_timings_json = Column(Text, nullable=True)
+
     survey = relationship("Survey", back_populates="responses")
     enumerator = relationship("User", back_populates="responses")
     answers = relationship("Answer", back_populates="response", cascade="all, delete-orphan")
@@ -156,12 +165,24 @@ class AnonymizationRun(Base):
 
 
 class AnonymizedResponse(Base):
-    """Stores the generalized + PII-redacted payload for a single survey response or dataset row."""
+    """Stores the generalized + PII-redacted payload for a single survey response or dataset row.
+
+    Two mutually-exclusive ID columns track the originating record:
+    - original_response_id  (FK → responses.id)   — used for survey-response runs
+    - dataset_row_id        (plain Integer, no FK) — used for uploaded-dataset runs
+
+    Keeping them separate avoids FK constraint violations when dataset row IDs
+    are stored alongside survey response IDs in the same table.
+    """
     __tablename__ = "anonymized_responses"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     run_id = Column(Integer, ForeignKey("anonymization_runs.id"), nullable=False)
+    # Survey-response path: FK to responses.id
     original_response_id = Column(Integer, ForeignKey("responses.id"), nullable=True)
+    # Dataset path: plain integer referencing uploaded_dataset_rows.id (no FK to avoid
+    # cross-table constraint violations when dataset row IDs != any response ID)
+    dataset_row_id = Column(Integer, nullable=True, index=True)
     # JSON string of generalized fields + redacted free-text answers
     anonymized_payload = Column(Text, nullable=False)
     # SHA-256 of quasi-identifier values — used for k-anonymity grouping
@@ -169,9 +190,10 @@ class AnonymizedResponse(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (
-        UniqueConstraint(
-            "run_id", "original_response_id", name="uq_run_response"
-        ),
+        # Survey runs: each (run, response) pair must be unique
+        UniqueConstraint("run_id", "original_response_id", name="uq_run_response"),
+        # Dataset runs: each (run, dataset_row) pair must be unique
+        UniqueConstraint("run_id", "dataset_row_id", name="uq_run_dataset_row"),
     )
 
     run = relationship("AnonymizationRun", back_populates="anonymized_responses")

@@ -11,6 +11,9 @@ from app.services.fraud_service import score_survey_responses
 router = APIRouter(prefix="/api/fraud", tags=["Fraud Detection"])
 
 
+from app.services.fraud_detection.tasks import retrain_fraud_model
+
+
 @router.post("/score/{survey_id}")
 def trigger_fraud_scoring(
     survey_id: int,
@@ -22,10 +25,24 @@ def trigger_fraud_scoring(
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found")
     try:
-        count = score_survey_responses(survey_id, db)
-        return {"message": f"Fraud scoring completed for {count} responses"}
+        retrain_fraud_model.delay(survey_id)
+        return {"message": f"Fraud model retraining task queued for survey {survey_id}"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Fraud scoring failed: {str(e)}")
+
+
+@router.post("/retrain")
+def retrain_model_endpoint(
+    survey_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Manually trigger Celery retraining task for IsolationForest model."""
+    try:
+        task = retrain_fraud_model.delay(survey_id)
+        return {"message": "Retraining task queued", "task_id": task.id, "survey_id": survey_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to queue retrain task: {str(e)}")
 
 
 @router.get("/scores", response_model=list[FraudScoreResponse])
