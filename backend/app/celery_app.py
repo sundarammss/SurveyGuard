@@ -17,9 +17,17 @@ celery_app = Celery(
     "surveyguard",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
+    include=[
+        "app.services.anonymization.tasks",
+        "app.services.fraud_detection.tasks",
+    ],
 )
 
 celery_app.conf.update(
+    imports=[
+        "app.services.anonymization.tasks",
+        "app.services.fraud_detection.tasks",
+    ],
     # Reliability settings
     task_acks_late=True,
     task_reject_on_worker_lost=True,

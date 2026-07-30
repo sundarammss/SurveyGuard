@@ -1,0 +1,38 @@
+{
+  "survey_id": 1,
+  "injection_rate": 0.1,
+  "seed": 42,
+  "n_responses": 53,
+  "n_clean": 48,
+  "n_injected": 5,
+  "precision": 0.3333,
+  "recall": 0.4,
+  "f1_score": 0.3636,
+  "precision_at_k": {
+    "p@10": 0.2,
+    "p@20": 0.15,
+    "p@50": 0.1
+  },
+  "recall_by_fraud_type": {
+    "speeding": 1.0,
+    "gps_teleport": 1.0,
+    "straightlining": 0.0,
+    "duplicate": 0.0,
+    "peer_deviation": 0.0
+  },
+  "injected_counts_by_type": {
+    "speeding": 1,
+    "gps_teleport": 1,
+    "straightlining": 1,
+    "duplicate": 1,
+    "peer_deviation": 1
+  },
+  "top_flagged_ids": [
+    23,
+    1,
+    5,
+    15,
+    45,
+    41
+  ]
+}

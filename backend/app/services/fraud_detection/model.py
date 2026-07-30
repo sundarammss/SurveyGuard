@@ -69,7 +69,13 @@ def build_feature_matrix(responses: list[Response], session: Session) -> pd.Data
         if duration_val is None and resp.duration_seconds is not None:
             duration_val = float(resp.duration_seconds) * 1000.0
 
-        dur_z, _ = duration_zscore(duration_val, resp.enumerator_id, session, response_id=resp.id)
+        dur_z, _ = duration_zscore(
+            duration_val,
+            resp.enumerator_id,
+            session,
+            response_id=resp.id,
+            population_responses=responses,
+        )
 
         # 2. gps_deviation
         gps_dev = gps_deviation(
@@ -79,6 +85,7 @@ def build_feature_matrix(responses: list[Response], session: Session) -> pd.Data
             session,
             gps_available=getattr(resp, "gps_available", True),
             response_id=resp.id,
+            population_responses=responses,
         )
 
         # 3. straightlining_score
@@ -88,7 +95,13 @@ def build_feature_matrix(responses: list[Response], session: Session) -> pd.Data
         jaccard_sim = jaccard_duplicate_similarity(resp.answers, other_enum_resps)
 
         # 5. peer_deviation
-        peer_dev = peer_deviation(resp.answers, resp.survey_id, session, response_id=resp.id)
+        peer_dev = peer_deviation(
+            resp.answers,
+            resp.survey_id,
+            session,
+            response_id=resp.id,
+            population_responses=responses,
+        )
 
         rows.append(
             {

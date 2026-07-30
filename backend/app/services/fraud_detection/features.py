@@ -26,8 +26,9 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def duration_zscore(
     response_duration_ms: Optional[Union[int, float]],
     enumerator_id: int,
-    session: Session,
+    session: Optional[Session] = None,
     response_id: Optional[int] = None,
+    population_responses: Optional[list[Any]] = None,
 ) -> tuple[Optional[float], bool]:
     """Compute z-score of total response duration against enumerator's own history.
 
@@ -42,46 +43,50 @@ def duration_zscore(
 
     duration_val = float(response_duration_ms)
 
-    # Fetch prior response durations for this enumerator
-    enum_query = (
-        session.query(Response.total_duration_ms, Response.duration_seconds)
-        .filter(Response.enumerator_id == enumerator_id)
-    )
-    if response_id is not None:
-        enum_query = enum_query.filter(Response.id != response_id)
-    enum_rows = enum_query.all()
-
-    # Convert to ms
     enum_durations = []
-    for row in enum_rows:
-        if row.total_duration_ms is not None:
-            enum_durations.append(float(row.total_duration_ms))
-        elif row.duration_seconds is not None:
-            enum_durations.append(float(row.duration_seconds) * 1000.0)
+    global_durations = []
+
+    if session is not None:
+        enum_query = (
+            session.query(Response.total_duration_ms, Response.duration_seconds)
+            .filter(Response.enumerator_id == enumerator_id)
+        )
+        if response_id is not None:
+            enum_query = enum_query.filter(Response.id != response_id)
+        for row in enum_query.all():
+            if row.total_duration_ms is not None:
+                enum_durations.append(float(row.total_duration_ms))
+            elif row.duration_seconds is not None:
+                enum_durations.append(float(row.duration_seconds) * 1000.0)
+
+        global_query = session.query(Response.total_duration_ms, Response.duration_seconds)
+        if response_id is not None:
+            global_query = global_query.filter(Response.id != response_id)
+        for row in global_query.all():
+            if row.total_duration_ms is not None:
+                global_durations.append(float(row.total_duration_ms))
+            elif row.duration_seconds is not None:
+                global_durations.append(float(row.duration_seconds) * 1000.0)
+    elif population_responses is not None:
+        for r in population_responses:
+            if response_id is not None and getattr(r, "id", None) == response_id:
+                continue
+            dur = getattr(r, "total_duration_ms", None)
+            if dur is None and getattr(r, "duration_seconds", None) is not None:
+                dur = float(getattr(r, "duration_seconds")) * 1000.0
+            if dur is not None:
+                global_durations.append(float(dur))
+                if getattr(r, "enumerator_id", None) == enumerator_id:
+                    enum_durations.append(float(dur))
 
     if len(enum_durations) >= 10:
-        # Enumerator history sufficient
         mean = float(np.mean(enum_durations))
         std = float(np.std(enum_durations))
         if std == 0.0:
             return 0.0, False
         return (duration_val - mean) / std, False
 
-    # Cold-start fallback: global population mean/std
-    global_query = session.query(Response.total_duration_ms, Response.duration_seconds)
-    if response_id is not None:
-        global_query = global_query.filter(Response.id != response_id)
-    global_rows = global_query.all()
-
-    global_durations = []
-    for row in global_rows:
-        if row.total_duration_ms is not None:
-            global_durations.append(float(row.total_duration_ms))
-        elif row.duration_seconds is not None:
-            global_durations.append(float(row.duration_seconds) * 1000.0)
-
     if len(global_durations) < 2:
-        # Not enough data anywhere
         return 0.0, True
 
     mean = float(np.mean(global_durations))
@@ -95,36 +100,43 @@ def gps_deviation(
     gps_lat: Optional[float],
     gps_lon: Optional[float],
     enumerator_id: int,
-    session: Session,
+    session: Optional[Session] = None,
     gps_available: bool = True,
     response_id: Optional[int] = None,
+    population_responses: Optional[list[Any]] = None,
 ) -> Optional[float]:
-    """Compute distance in km from response's GPS to enumerator's historical centroid.
-
-    Returns:
-        float (distance in km) or None if gps_available is False or coordinates missing.
-    """
+    """Compute distance in km from response's GPS to enumerator's historical centroid."""
     if not gps_available or gps_lat is None or gps_lon is None:
         return None
 
-    # Fetch prior GPS points for this enumerator
-    enum_query = (
-        session.query(Response.gps_lat, Response.gps_lng)
-        .filter(
-            Response.enumerator_id == enumerator_id,
-            Response.gps_lat.isnot(None),
-            Response.gps_lng.isnot(None),
+    pts = []
+    if session is not None:
+        enum_query = (
+            session.query(Response.gps_lat, Response.gps_lng)
+            .filter(
+                Response.enumerator_id == enumerator_id,
+                Response.gps_lat.isnot(None),
+                Response.gps_lng.isnot(None),
+            )
         )
-    )
-    if response_id is not None:
-        enum_query = enum_query.filter(Response.id != response_id)
-    pts = enum_query.all()
+        if response_id is not None:
+            enum_query = enum_query.filter(Response.id != response_id)
+        pts = [(p.gps_lat, p.gps_lng) for p in enum_query.all()]
+    elif population_responses is not None:
+        for r in population_responses:
+            if response_id is not None and getattr(r, "id", None) == response_id:
+                continue
+            if getattr(r, "enumerator_id", None) == enumerator_id:
+                lat = getattr(r, "gps_lat", None)
+                lng = getattr(r, "gps_lng", None)
+                if lat is not None and lng is not None:
+                    pts.append((lat, lng))
 
     if not pts:
-        return 0.0  # First submission for this enumerator — 0 km deviation
+        return 0.0
 
-    centroid_lat = float(np.mean([p.gps_lat for p in pts]))
-    centroid_lon = float(np.mean([p.gps_lng for p in pts]))
+    centroid_lat = float(np.mean([p[0] for p in pts]))
+    centroid_lon = float(np.mean([p[1] for p in pts]))
 
     return _haversine_km(gps_lat, gps_lon, centroid_lat, centroid_lon)
 
@@ -213,16 +225,21 @@ def jaccard_duplicate_similarity(
 def peer_deviation(
     answers: Union[list[dict], list[Answer], dict],
     survey_id: int,
-    session: Session,
+    session: Optional[Session] = None,
     response_id: Optional[int] = None,
+    population_responses: Optional[list[Any]] = None,
 ) -> float:
     """Compute answer distribution deviation from population-wide average for the survey."""
-    # Load all responses for this survey
-    all_resps = (
-        session.query(Response)
-        .filter(Response.survey_id == survey_id)
-        .all()
-    )
+    all_resps = []
+    if session is not None:
+        all_resps = (
+            session.query(Response)
+            .filter(Response.survey_id == survey_id)
+            .all()
+        )
+    elif population_responses is not None:
+        all_resps = population_responses
+
     if not all_resps:
         return 0.0
 
@@ -231,11 +248,14 @@ def peer_deviation(
     total_responses_per_q: dict[int, int] = {}
 
     for r in all_resps:
-        for a in r.answers:
-            if a.value:
-                key = (a.question_id, a.value)
+        ans_list = getattr(r, "answers", [])
+        for a in ans_list:
+            val = getattr(a, "value", None)
+            q_id = getattr(a, "question_id", None)
+            if val and q_id is not None:
+                key = (q_id, val)
                 freq_map[key] = freq_map.get(key, 0) + 1
-                total_responses_per_q[a.question_id] = total_responses_per_q.get(a.question_id, 0) + 1
+                total_responses_per_q[q_id] = total_responses_per_q.get(q_id, 0) + 1
 
     if not total_responses_per_q:
         return 0.0
