@@ -24,6 +24,7 @@ import { Route as AdminFraudIndexRouteImport } from './routes/admin/fraud/index'
 import { Route as AdminDatasetsIndexRouteImport } from './routes/admin/datasets/index'
 import { Route as AdminAnonymizationIndexRouteImport } from './routes/admin/anonymization/index'
 import { Route as AdminAnalyticsIndexRouteImport } from './routes/admin/analytics/index'
+import { Route as PublicSurveyPublicTokenRouteImport } from './routes/public/survey/$publicToken'
 import { Route as EnumeratorSurveysSurveyIdRouteImport } from './routes/enumerator/surveys/$surveyId'
 import { Route as AdminSurveysNewRouteImport } from './routes/admin/surveys/new'
 import { Route as AdminSurveysSurveyIdRouteImport } from './routes/admin/surveys/$surveyId'
@@ -106,6 +107,11 @@ const AdminAnalyticsIndexRoute = AdminAnalyticsIndexRouteImport.update({
   path: '/analytics/',
   getParentRoute: () => AdminRoute,
 } as any)
+const PublicSurveyPublicTokenRoute = PublicSurveyPublicTokenRouteImport.update({
+  id: '/public/survey/$publicToken',
+  path: '/public/survey/$publicToken',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EnumeratorSurveysSurveyIdRoute =
   EnumeratorSurveysSurveyIdRouteImport.update({
     id: '/surveys/$surveyId',
@@ -156,6 +162,7 @@ export interface FileRoutesByFullPath {
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
+  '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
@@ -176,6 +183,7 @@ export interface FileRoutesByTo {
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
+  '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
   '/admin/analytics': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization': typeof AdminAnonymizationIndexRoute
   '/admin/datasets': typeof AdminDatasetsIndexRoute
@@ -200,6 +208,7 @@ export interface FileRoutesById {
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
+  '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
   '/admin/analytics/': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
@@ -225,6 +234,7 @@ export interface FileRouteTypes {
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
+    | '/public/survey/$publicToken'
     | '/admin/analytics/'
     | '/admin/anonymization/'
     | '/admin/datasets/'
@@ -245,6 +255,7 @@ export interface FileRouteTypes {
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
+    | '/public/survey/$publicToken'
     | '/admin/analytics'
     | '/admin/anonymization'
     | '/admin/datasets'
@@ -268,6 +279,7 @@ export interface FileRouteTypes {
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
+    | '/public/survey/$publicToken'
     | '/admin/analytics/'
     | '/admin/anonymization/'
     | '/admin/datasets/'
@@ -281,6 +293,7 @@ export interface RootRouteChildren {
   AdminRoute: typeof AdminRouteWithChildren
   EnumeratorRoute: typeof EnumeratorRouteWithChildren
   LoginRoute: typeof LoginRouteWithChildren
+  PublicSurveyPublicTokenRoute: typeof PublicSurveyPublicTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -389,6 +402,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/analytics/'
       preLoaderRoute: typeof AdminAnalyticsIndexRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/public/survey/$publicToken': {
+      id: '/public/survey/$publicToken'
+      path: '/public/survey/$publicToken'
+      fullPath: '/public/survey/$publicToken'
+      preLoaderRoute: typeof PublicSurveyPublicTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/enumerator/surveys/$surveyId': {
       id: '/enumerator/surveys/$surveyId'
@@ -501,6 +521,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRoute: AdminRouteWithChildren,
   EnumeratorRoute: EnumeratorRouteWithChildren,
   LoginRoute: LoginRouteWithChildren,
+  PublicSurveyPublicTokenRoute: PublicSurveyPublicTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

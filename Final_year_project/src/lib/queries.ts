@@ -28,6 +28,10 @@ import type {
   DatasetUploadResponse,
   DatasetColumnMappingItem,
   SyntheticDemoResult,
+  Collector,
+  CollectorCreateInput,
+  PublicSurvey,
+  PublicResponseSubmissionInput,
 } from './schemas';
 
 // =======================================
@@ -477,5 +481,62 @@ export function useSyntheticDemo(datasetId: number) {
   return useMutation({
     mutationFn: (epsilon: number) =>
       api.post<SyntheticDemoResult>(`/api/datasets/${datasetId}/synthetic-demo`, { epsilon }),
+  });
+}
+
+// =======================================
+// Collectors
+// =======================================
+export function useCollectors(surveyId: number | string) {
+  return useQuery<Collector[]>({
+    queryKey: ['collectors', surveyId],
+    queryFn: () => api.get(`/api/surveys/${surveyId}/collectors`),
+    enabled: !!surveyId,
+  });
+}
+
+export function useCreateCollector(surveyId: number | string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CollectorCreateInput) =>
+      api.post<Collector>(`/api/surveys/${surveyId}/collectors`, data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['collectors', surveyId] }),
+  });
+}
+
+export function useUpdateCollector(surveyId: number | string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ collectorId, data }: { collectorId: number; data: Partial<CollectorCreateInput & { status: string }> }) =>
+      api.patch<Collector>(`/api/collectors/${collectorId}`, data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['collectors', surveyId] }),
+  });
+}
+
+export function useDeleteCollector(surveyId: number | string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (collectorId: number) =>
+      api.delete(`/api/collectors/${collectorId}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['collectors', surveyId] }),
+  });
+}
+
+// =======================================
+// Public Survey (unauthenticated)
+// =======================================
+export function usePublicSurvey(publicToken: string) {
+  return useQuery<PublicSurvey>({
+    queryKey: ['public-survey', publicToken],
+    queryFn: () => api.get(`/api/public/surveys/${publicToken}`),
+    enabled: !!publicToken,
+    retry: false,
+  });
+}
+
+export function useSubmitPublicResponse(publicToken: string) {
+  return useMutation({
+    mutationFn: (data: PublicResponseSubmissionInput) =>
+      api.post(`/api/public/surveys/${publicToken}/responses`, data),
   });
 }

@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createActor } from 'xstate'
 import { motion, AnimatePresence } from 'motion/react'
-import { CheckCircle2, AlertCircle, RotateCcw } from 'lucide-react'
+import { CheckCircle2, AlertCircle, RotateCcw, MapPin, MapPinOff } from 'lucide-react'
 import { Header } from '@/components/layout/Header'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Card } from '@/components/ui/Card'
@@ -35,17 +35,28 @@ function SurveyExecution() {
 
   const [state, setState] = useState<any>(undefined)
   const [machineError, setMachineError] = useState<string | null>(null)
+  const [gpsState, setGpsState] = useState<'requesting' | 'granted' | 'denied'>('requesting')
 
-  // Capture gps_start as soon as component mounts / survey starts
-  useEffect(() => {
-    startTimeRef.current = Date.now()
-    requestGpsPermission().then((pos) => {
+  // Request GPS permission before allowing enumerator to start
+  const checkGps = useCallback(async () => {
+    setGpsState('requesting')
+    const pos = await requestGpsPermission(8000)
+    if (pos && pos.lat != null && pos.lng != null) {
       gpsStartRef.current = pos
-    })
-  }, [id])
+      setGpsState('granted')
+      startTimeRef.current = Date.now()
+    } else {
+      setGpsState('denied')
+    }
+  }, [])
 
   useEffect(() => {
-    if (!survey?.questions || survey.questions.length === 0 || actorRef.current) return
+    checkGps()
+  }, [checkGps, id])
+
+  // Initialize survey machine ONLY after GPS is granted
+  useEffect(() => {
+    if (gpsState !== 'granted' || !survey?.questions || survey.questions.length === 0 || actorRef.current) return
 
     try {
       const machine = createSurveyMachine(
@@ -94,9 +105,6 @@ function SurveyExecution() {
       })
       actorRef.current = actor
       actor.start()
-      // `start()` emits the machine's initial state synchronously. Setting it
-      // explicitly ensures the first question renders even if that emission
-      // occurs before React has processed the subscription update.
       setState(actor.getSnapshot())
       
       return () => {
@@ -107,7 +115,7 @@ function SurveyExecution() {
     } catch (e: any) {
       setMachineError(e?.message || 'Failed to initialize survey')
     }
-  }, [survey])
+  }, [survey, gpsState])
 
   const send = useCallback((event: any) => {
     if (actorRef.current) {
@@ -125,6 +133,56 @@ function SurveyExecution() {
       </>
     )
   }
+
+  // GPS Gate Rendering
+  if (gpsState === 'requesting') {
+    return (
+      <>
+        <Header title={survey?.title || 'Loading Survey...'} />
+        <PageContainer>
+          <div className="max-w-md mx-auto text-center py-20">
+            <div className="w-20 h-20 bg-[var(--color-accent)]/10 rounded-full flex items-center justify-center mx-auto mb-6 animate-pulse">
+              <MapPin className="w-10 h-10 text-[var(--color-accent)]" />
+            </div>
+            <h1 className="text-2xl font-bold mb-2">Requesting Location Access</h1>
+            <p className="text-[var(--color-text-secondary)] text-sm mb-6">
+              Field enumerators must grant GPS location access to start this survey. Please allow location permissions when prompted.
+            </p>
+            <LoadingSpinner />
+          </div>
+        </PageContainer>
+      </>
+    )
+  }
+
+  if (gpsState === 'denied') {
+    return (
+      <>
+        <Header title={survey?.title || 'GPS Access Required'} />
+        <PageContainer>
+          <div className="max-w-md mx-auto text-center py-16">
+            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
+              <MapPinOff className="w-10 h-10 text-red-500" />
+            </div>
+            <h1 className="text-2xl font-bold mb-3">GPS Location Required</h1>
+            <p className="text-[var(--color-text-secondary)] text-sm mb-8 leading-relaxed">
+              Field enumerators are required to provide GPS location data. You cannot start or take this survey without granting location access in your browser or device settings.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Button variant="secondary" onClick={() => navigate({ to: '/enumerator' })}>
+                Return to Dashboard
+              </Button>
+              <Button onClick={checkGps}>
+                <RotateCcw className="w-4 h-4 mr-2" />
+                Retry Location Access
+              </Button>
+            </div>
+          </div>
+        </PageContainer>
+      </>
+    )
+  }
+
 
   if (surveyError) {
     return (

@@ -10,9 +10,9 @@ import { Badge } from '@/components/ui/Badge'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { Modal } from '@/components/ui/Modal'
 import { FlowEditor } from '@/components/survey-builder/FlowEditor'
-import { Sparkles, Plus, Trash2, Pencil, X, Check, GripVertical, MapPin, Clock, Calendar, User, ClipboardList, ChevronDown, AlertCircle, CheckSquare, Square } from 'lucide-react'
-import { useSurvey, useSurveyResponses, useDeleteQuestion, useUpdateQuestion, useAddQuestion, useResponseDetail, useGenerateAIQuestions } from '@/lib/queries'
-import type { Question, AIQuestionCandidate } from '@/lib/schemas'
+import { Sparkles, Plus, Trash2, Pencil, X, Check, GripVertical, MapPin, Clock, Calendar, User, ClipboardList, ChevronDown, AlertCircle, CheckSquare, Square, Copy, ExternalLink, Globe, Smartphone, Lock, Unlock } from 'lucide-react'
+import { useSurvey, useSurveyResponses, useDeleteQuestion, useUpdateQuestion, useAddQuestion, useResponseDetail, useGenerateAIQuestions, useCollectors, useCreateCollector, useUpdateCollector, useDeleteCollector } from '@/lib/queries'
+import type { Question, AIQuestionCandidate, Collector } from '@/lib/schemas'
 
 export const Route = createFileRoute('/admin/surveys/$surveyId')({
   component: SurveyDetail,
@@ -627,7 +627,171 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
   )
 }
 
+// ─── Collectors View ───────────────────────────────────────────────────────────
+function CollectorsView({ surveyId }: { surveyId: number }) {
+  const { data: collectors, isLoading } = useCollectors(surveyId)
+  const { mutate: createCollector, isPending: isCreating } = useCreateCollector(surveyId)
+  const { mutate: updateCollector } = useUpdateCollector(surveyId)
+  const { mutate: deleteCollector } = useDeleteCollector(surveyId)
+
+  const [copiedId, setCopiedId] = useState<number | null>(null)
+
+  const handleCopy = (collector: Collector) => {
+    if (!collector.shareable_url) return
+    navigator.clipboard.writeText(collector.shareable_url)
+    setCopiedId(collector.id)
+    setTimeout(() => setCopiedId(null), 2000)
+  }
+
+  const handleCreatePublicLink = () => {
+    createCollector({ collector_type: 'public_link' })
+  }
+
+  const handleToggleStatus = (collector: Collector) => {
+    const nextStatus = collector.status === 'active' ? 'closed' : 'active'
+    updateCollector({ collectorId: collector.id, data: { status: nextStatus } })
+  }
+
+  const handleDelete = (collectorId: number) => {
+    deleteCollector(collectorId)
+  }
+
+  if (isLoading) {
+    return <div className="flex justify-center py-12"><LoadingSpinner /></div>
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <div>
+          <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">Collection Channels</h2>
+          <p className="text-sm text-[var(--color-text-muted)] mt-0.5">
+            Manage public survey links and enumerator collection methods for this survey.
+          </p>
+        </div>
+        <Button size="sm" onClick={handleCreatePublicLink} loading={isCreating}>
+          <Plus className="w-4 h-4 mr-2" />
+          Create Public Share Link
+        </Button>
+      </div>
+
+      <div className="grid gap-4">
+        {(collectors || []).map((collector) => {
+          const isPublic = collector.collector_type === 'public_link'
+          const isActive = collector.status === 'active'
+
+          return (
+            <Card key={collector.id} className="p-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3">
+                    <div className={`p-2 rounded-lg ${isPublic ? 'bg-purple-500/10 text-purple-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                      {isPublic ? <Globe className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-semibold text-base">
+                          {isPublic ? 'Public Web Link' : 'Enumerator Mobile App'}
+                        </h3>
+                        <Badge variant={isActive ? 'success' : 'neutral'}>
+                          {collector.status}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+                        Created {new Date(collector.created_at).toLocaleDateString()} • {collector.response_count} response{collector.response_count !== 1 ? 's' : ''} collected
+                      </p>
+                    </div>
+                  </div>
+
+                  {isPublic && collector.shareable_url && (
+                    <div className="flex items-center gap-2 mt-3 pt-2">
+                      <div className="flex-1 bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] px-3 py-1.5 rounded-lg text-xs font-mono text-[var(--color-text-secondary)] truncate">
+                        {collector.shareable_url}
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleCopy(collector)}
+                      >
+                        {copiedId === collector.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                            Copied!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 mr-1.5" />
+                            Copy Link
+                          </>
+                        )}
+                      </Button>
+                      <a
+                        href={collector.shareable_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-hover)] rounded-lg transition-colors"
+                        title="Open link in new tab"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 self-end md:self-center">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleToggleStatus(collector)}
+                  >
+                    {isActive ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+                        Close Channel
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                        Reopen Channel
+                      </>
+                    )}
+                  </Button>
+                  {isPublic && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                      onClick={() => handleDelete(collector.id)}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )
+        })}
+
+        {(!collectors || collectors.length === 0) && (
+          <Card className="p-12 text-center">
+            <Globe className="w-12 h-12 text-[var(--color-text-muted)] mx-auto mb-4" />
+            <h3 className="text-lg font-medium mb-1">No Collection Channels</h3>
+            <p className="text-sm text-[var(--color-text-muted)] mb-6">
+              Create a public share link to start collecting responses anonymously online.
+            </p>
+            <Button size="sm" onClick={handleCreatePublicLink} loading={isCreating}>
+              <Plus className="w-4 h-4 mr-2" />
+              Create Public Share Link
+            </Button>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // ─── Response Detail Modal ───────────────────────────────────────────────────
+
 interface ResponseDetailModalProps {
   responseId: number
   onClose: () => void
@@ -821,6 +985,7 @@ function SurveyDetail() {
             tabs={[
               { id: 'questions', label: 'Questions & Builder' },
               { id: 'flow', label: 'Branch Logic' },
+              { id: 'collectors', label: 'Collectors & Links' },
               { id: 'responses', label: 'Responses' },
             ]}
             activeTab={activeTab}
@@ -957,14 +1122,14 @@ function SurveyDetail() {
               <Table
                 keyExtractor={(item: any) => item.id}
                 columns={[
-                  { key: 'enumerator', header: 'Enumerator' },
+                  { key: 'enumerator', header: 'Enumerator / Channel' },
                   { key: 'submitted', header: 'Submitted At' },
                   { key: 'duration', header: 'Duration' },
                   { key: 'actions', header: '' },
                 ]}
                 data={(responses || []).map((r: any) => ({
                   id: r.id,
-                  enumerator: r.enumerator_name || `Enum #${r.enumerator_id}`,
+                  enumerator: r.enumerator_name || (r.enumerator_id ? `Enum #${r.enumerator_id}` : 'Public Respondent'),
                   submitted: new Date(r.submitted_at).toLocaleString(),
                   duration: r.duration_seconds != null
                     ? `${Math.round(r.duration_seconds / 60)} mins`
@@ -974,6 +1139,11 @@ function SurveyDetail() {
               />
             )}
           </div>
+        )}
+
+        {/* ── Collectors Tab ── */}
+        {activeTab === 'collectors' && (
+          <CollectorsView surveyId={id} />
         )}
       </PageContainer>
 

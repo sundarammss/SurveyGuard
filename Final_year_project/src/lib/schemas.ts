@@ -120,7 +120,7 @@ export type ResponseSubmissionInput = z.infer<typeof responseSubmissionSchema>;
 export const surveyResponseSchema = z.object({
   id: z.number(),
   survey_id: z.number(),
-  enumerator_id: z.number(),
+  enumerator_id: z.number().nullable().optional(),  // null for public-link responses
   submitted_at: z.string(),
   duration_seconds: z.number().nullable().optional(),
   gps_lat: z.number().nullable().optional(),
@@ -334,3 +334,50 @@ export interface SyntheticDemoResult {
   passthrough_columns: string[];
   columns: SyntheticDemoColumn[];
 }
+
+// --- Collectors ---
+
+export const collectorSchema = z.object({
+  id: z.number(),
+  survey_id: z.number(),
+  collector_type: z.enum(['enumerator_app', 'public_link']),
+  status: z.enum(['active', 'closed']),
+  public_token: z.string().nullable().optional(),
+  response_limit: z.number().nullable().optional(),
+  expires_at: z.string().nullable().optional(),
+  created_at: z.string(),
+  created_by: z.number(),
+  response_count: z.number(),
+  shareable_url: z.string().nullable().optional(),
+});
+export type Collector = z.infer<typeof collectorSchema>;
+
+export const collectorCreateSchema = z.object({
+  collector_type: z.enum(['enumerator_app', 'public_link']),
+  response_limit: z.number().int().positive().nullable().optional(),
+  expires_at: z.string().nullable().optional(),  // ISO string
+});
+export type CollectorCreateInput = z.infer<typeof collectorCreateSchema>;
+
+// --- Public Survey ---
+
+export const publicSurveySchema = z.object({
+  id: z.number(),
+  title: z.string(),
+  description: z.string().nullable().optional(),
+  questions: z.array(questionSchema).default([]),
+  branch_rules: z.array(branchRuleResponseSchema).default([]),
+});
+export type PublicSurvey = z.infer<typeof publicSurveySchema>;
+
+export const publicResponseSubmissionSchema = z.object({
+  answers: z.array(answerSubmissionSchema),
+  total_duration_ms: z.number().optional(),
+  duration_seconds: z.number().optional(),
+  question_timings: z.array(questionTimingSchema).optional(),
+  respondent_session_id: z.string().optional(),
+  gps_available: z.boolean().optional(),
+  gps_lat: z.number().nullable().optional(),
+  gps_lng: z.number().nullable().optional(),
+});
+export type PublicResponseSubmissionInput = z.infer<typeof publicResponseSubmissionSchema>;
