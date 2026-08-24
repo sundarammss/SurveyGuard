@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User, Survey, Question, BranchRule, Answer
+from app.models import User, Survey, Question, BranchRule, Answer, SurveyCollector
 from app.schemas import (
     SurveyCreate, SurveyResponse, SurveyDetail,
     QuestionCreate, QuestionResponse,
@@ -16,11 +16,20 @@ router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
 
 @router.get("/", response_model=list[SurveyResponse])
 def list_surveys(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """List surveys. Admin sees all, enumerator sees active only."""
+    """List surveys. Admin sees all, enumerator sees active surveys with open enumerator_app collector."""
     if current_user.role in ("admin", "organization"):
         surveys = db.query(Survey).all()
     else:
-        surveys = db.query(Survey).filter(Survey.is_active == True).all()
+        active_surveys = db.query(Survey).filter(Survey.is_active == True).all()
+        closed_survey_ids = set(
+            row[0] for row in db.query(SurveyCollector.survey_id)
+            .filter(
+                SurveyCollector.collector_type == "enumerator_app",
+                SurveyCollector.status == "closed",
+            )
+            .all()
+        )
+        surveys = [s for s in active_surveys if s.id not in closed_survey_ids]
     return surveys
 
 
@@ -30,9 +39,18 @@ def create_survey(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
-    """Create a new survey (admin only)."""
+    """Create a new survey (admin only). Automatically creates default enumerator_app collector."""
     survey = Survey(title=body.title, description=body.description, created_by=admin.id)
     db.add(survey)
+    db.flush()
+
+    collector = SurveyCollector(
+        survey_id=survey.id,
+        collector_type="enumerator_app",
+        status="active",
+        created_by=admin.id,
+    )
+    db.add(collector)
     db.commit()
     db.refresh(survey)
     return survey
@@ -44,7 +62,26 @@ def get_survey(survey_id: int, db: Session = Depends(get_db), current_user: User
     survey = db.query(Survey).filter(Survey.id == survey_id).first()
     if not survey:
         raise HTTPException(status_code=404, detail="Survey not found")
+
+    if current_user.role not in ("admin", "organization"):
+        if not survey.is_active:
+            raise HTTPException(status_code=400, detail="Survey is not active")
+        collector = (
+            db.query(SurveyCollector)
+            .filter(
+                SurveyCollector.survey_id == survey_id,
+                SurveyCollector.collector_type == "enumerator_app",
+            )
+            .first()
+        )
+        if collector and collector.status != "active":
+            raise HTTPException(
+                status_code=410,
+                detail="Enumerator collection channel is closed for this survey",
+            )
+
     return survey
+
 
 
 @router.post("/{survey_id}/questions", response_model=QuestionResponse, status_code=status.HTTP_201_CREATED)

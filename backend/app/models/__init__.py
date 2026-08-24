@@ -9,6 +9,34 @@ from app.database import Base
 from app.models.dataset import UploadedDataset, UploadedDatasetRow, DatasetColumnMapping
 
 
+class SurveyCollector(Base):
+    """A collection channel for a survey.
+
+    collector_type: 'enumerator_app' — the existing authenticated enumerator flow
+                    'public_link'     — unauthenticated shareable link
+
+    Public-link collectors generate a cryptographically random public_token
+    which forms the publicly shareable URL slug.  Enumerator-app collectors
+    are created automatically during the migration backfill and have no token.
+    """
+    __tablename__ = "survey_collectors"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
+    collector_type = Column(String(50), nullable=False)  # 'enumerator_app' | 'public_link'
+    status = Column(String(50), nullable=False, default="active")  # 'active' | 'closed'
+    # public_link-specific (NULL for enumerator_app collectors)
+    public_token = Column(String(128), nullable=True, unique=True, index=True)
+    response_limit = Column(Integer, nullable=True)  # NULL = unlimited
+    expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    survey = relationship("Survey", back_populates="collectors")
+    creator = relationship("User")
+    responses = relationship("Response", back_populates="collector")
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -36,6 +64,7 @@ class Survey(Base):
     questions = relationship("Question", back_populates="survey", cascade="all, delete-orphan", order_by="Question.order")
     branch_rules = relationship("BranchRule", back_populates="survey", cascade="all, delete-orphan")
     responses = relationship("Response", back_populates="survey", cascade="all, delete-orphan")
+    collectors = relationship("SurveyCollector", back_populates="survey", cascade="all, delete-orphan")
 
 
 class Question(Base):
@@ -73,7 +102,12 @@ class Response(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
-    enumerator_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # nullable=True: public-link responses have no enumerator
+    enumerator_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    # collector_id links to SurveyCollector; NULL only for pre-collector legacy rows
+    collector_id = Column(Integer, ForeignKey("survey_collectors.id"), nullable=True)
+    # Browser-generated UUID for anonymous public respondents (NOT security-sensitive)
+    respondent_session_id = Column(String(255), nullable=True)
     submitted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     duration_seconds = Column(Float, nullable=True)
     gps_lat = Column(Float, nullable=True)
@@ -89,7 +123,8 @@ class Response(Base):
     question_timings_json = Column(Text, nullable=True)
 
     survey = relationship("Survey", back_populates="responses")
-    enumerator = relationship("User", back_populates="responses")
+    enumerator = relationship("User", back_populates="responses", foreign_keys=[enumerator_id])
+    collector = relationship("SurveyCollector", back_populates="responses")
     answers = relationship("Answer", back_populates="response", cascade="all, delete-orphan")
     fraud_score = relationship("FraudScore", back_populates="response", uselist=False)
     anonymized_record = relationship("AnonymizedRecord", back_populates="response", uselist=False)

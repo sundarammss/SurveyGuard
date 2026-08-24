@@ -115,7 +115,7 @@ class AnswerResponse(BaseModel):
 class ResponseResponse(BaseModel):
     id: int
     survey_id: int
-    enumerator_id: int
+    enumerator_id: Optional[int] = None  # None for public-link responses
     submitted_at: datetime
     duration_seconds: Optional[float] = None
     gps_lat: Optional[float] = None
@@ -199,3 +199,57 @@ class DashboardStats(BaseModel):
     total_responses: int
     pending_fraud_reviews: int
     last_anonymized_run: Optional[str] = None
+
+
+# --- Collectors ---
+class CollectorCreate(BaseModel):
+    collector_type: str  # 'enumerator_app' | 'public_link'
+    response_limit: Optional[int] = None
+    expires_at: Optional[datetime] = None
+
+
+class CollectorUpdate(BaseModel):
+    status: Optional[str] = None          # 'active' | 'closed'
+    response_limit: Optional[int] = None
+    expires_at: Optional[datetime] = None
+
+
+class CollectorOut(BaseModel):
+    id: int
+    survey_id: int
+    collector_type: str
+    status: str
+    public_token: Optional[str] = None
+    response_limit: Optional[int] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+    created_by: int
+    response_count: int = 0
+    shareable_url: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Public (unauthenticated) submission ---
+class PublicResponseSubmission(BaseModel):
+    """Same shape as ResponseSubmission but without GPS fields being required.
+    respondent_session_id: browser-generated UUID; NOT for security."""
+    duration_seconds: Optional[float] = None
+    answers: list[AnswerSubmission]
+    question_timings: Optional[list[QuestionTimingInput]] = None
+    total_duration_ms: Optional[int] = None
+    respondent_session_id: Optional[str] = None
+    # GPS is optional for public respondents
+    gps_lat: Optional[float] = None
+    gps_lng: Optional[float] = None
+    gps_available: Optional[bool] = False
+
+
+# --- Public survey response (returned to anonymous respondents) ---
+class PublicSurveyOut(BaseModel):
+    """Minimal survey structure returned to unauthenticated public respondents."""
+    id: int
+    title: str
+    description: Optional[str] = None
+    questions: list[QuestionResponse] = []
+    branch_rules: list[BranchRuleResponse] = []
+

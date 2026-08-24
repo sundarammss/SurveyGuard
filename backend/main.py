@@ -7,6 +7,8 @@ from sqlalchemy import text
 from app.config import get_settings
 from app.database import engine, Base
 from app.routers import auth, surveys, ai, responses, fraud, anonymization, analytics, datasets
+from app.routers import collectors as collectors_router
+from app.routers import public_survey as public_survey_router
 
 
 @asynccontextmanager
@@ -21,14 +23,19 @@ async def lifespan(app: FastAPI):
     # -----------------------------------------------------------------------
     try:
         with engine.connect() as conn:
-            # 1. Add the column if it doesn't exist yet
-            conn.execute(text(
-                "ALTER TABLE anonymized_responses "
-                "ADD COLUMN IF NOT EXISTS dataset_row_id INT NULL"
-            ))
+            def _add_col_if_missing(table: str, column: str, col_type: str):
+                res = conn.execute(text(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() "
+                    "AND TABLE_NAME = :tbl AND COLUMN_NAME = :col"
+                ), {"tbl": table, "col": column})
+                if res.scalar() == 0:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))
+
+            # 1. Add dataset_row_id to anonymized_responses if missing
+            _add_col_if_missing("anonymized_responses", "dataset_row_id", "INT NULL")
+
             # 2. Add the unique index if it doesn't exist yet
-            # MySQL: CREATE INDEX ... IF NOT EXISTS is not supported before 8.0.34,
-            # so we use a conditional INSERT into information_schema as a guard.
             result = conn.execute(text(
                 "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS "
                 "WHERE TABLE_SCHEMA = DATABASE() "
@@ -40,6 +47,7 @@ async def lifespan(app: FastAPI):
                     "ALTER TABLE anonymized_responses "
                     "ADD CONSTRAINT uq_run_dataset_row UNIQUE (run_id, dataset_row_id)"
                 ))
+
             # 3. Add a plain index on dataset_row_id for fast look-ups
             result2 = conn.execute(text(
                 "SELECT COUNT(*) FROM information_schema.STATISTICS "
@@ -66,16 +74,88 @@ async def lifespan(app: FastAPI):
                 ("question_timings_json", "TEXT NULL"),
             ]
             for col_name, col_type in paradata_cols:
+                _add_col_if_missing("responses", col_name, col_type)
+
+            # ------------------------------------------------------------------
+            # Collector schema migration
+            # ------------------------------------------------------------------
+            # 1. Create survey_collectors table if absent
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS survey_collectors (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    survey_id INT NOT NULL,
+                    collector_type VARCHAR(50) NOT NULL,
+                    status VARCHAR(50) NOT NULL DEFAULT 'active',
+                    public_token VARCHAR(128) NULL,
+                    response_limit INT NULL,
+                    expires_at DATETIME NULL,
+                    created_at DATETIME NOT NULL,
+                    created_by INT NOT NULL,
+                    UNIQUE KEY uq_collector_token (public_token),
+                    INDEX ix_collector_survey (survey_id),
+                    FOREIGN KEY (survey_id) REFERENCES surveys(id),
+                    FOREIGN KEY (created_by) REFERENCES users(id)
+                )
+            """))
+
+            # 2. Add collector_id + respondent_session_id to responses if absent
+            _add_col_if_missing("responses", "collector_id", "INT NULL")
+            _add_col_if_missing("responses", "respondent_session_id", "VARCHAR(255) NULL")
+
+            # 3. Make enumerator_id nullable (idempotent check)
+            enum_nullable = conn.execute(text(
+                "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'responses' AND COLUMN_NAME = 'enumerator_id'"
+            )).scalar()
+            if enum_nullable == "NO":
+                conn.execute(text("ALTER TABLE responses MODIFY COLUMN enumerator_id INT NULL"))
+
+            # ------------------------------------------------------------------
+            # Data backfill: create one 'enumerator_app' collector per survey
+            # that already has responses, then point those responses at it.
+            # Only runs for rows where collector_id IS NULL (idempotent).
+            # ------------------------------------------------------------------
+            survey_rows = conn.execute(text(
+                "SELECT DISTINCT survey_id FROM responses WHERE collector_id IS NULL"
+            )).fetchall()
+
+            for row in survey_rows:
+                sid = row[0]
+                creator_row = conn.execute(text(
+                    "SELECT created_by FROM surveys WHERE id = :sid"
+                ), {"sid": sid}).fetchone()
+                if not creator_row:
+                    continue
+                created_by_id = creator_row[0]
+
+                existing_coll = conn.execute(text(
+                    "SELECT id FROM survey_collectors "
+                    "WHERE survey_id = :sid AND collector_type = 'enumerator_app' LIMIT 1"
+                ), {"sid": sid}).fetchone()
+
+                if existing_coll:
+                    coll_id = existing_coll[0]
+                else:
+                    conn.execute(text(
+                        "INSERT INTO survey_collectors "
+                        "(survey_id, collector_type, status, created_at, created_by) "
+                        "VALUES (:sid, 'enumerator_app', 'active', NOW(), :cb)"
+                    ), {"sid": sid, "cb": created_by_id})
+                    coll_id = conn.execute(text("SELECT LAST_INSERT_ID()")).scalar()
+
                 conn.execute(text(
-                    f"ALTER TABLE responses ADD COLUMN IF NOT EXISTS {col_name} {col_type}"
-                ))
+                    "UPDATE responses SET collector_id = :coll_id "
+                    "WHERE survey_id = :sid AND collector_id IS NULL"
+                ), {"coll_id": coll_id, "sid": sid})
 
             conn.commit()
     except Exception as exc:
         import logging
-        logging.getLogger(__name__).warning(
-            "Schema migration for dataset_row_id skipped or failed: %s", exc
+        logging.getLogger(__name__).exception(
+            "Schema migration failed: %s", exc
         )
+
 
     # Register custom Presidio recognizers once at startup.
     # Failure is non-fatal: the India-specific regex pass in pii_engine.py
@@ -107,6 +187,8 @@ app.include_router(anonymization.router)
 app.include_router(analytics.router)
 app.include_router(datasets.router)
 app.include_router(datasets.alias_router)
+app.include_router(collectors_router.router)
+app.include_router(public_survey_router.router)
 
 @app.get("/")
 def read_root():

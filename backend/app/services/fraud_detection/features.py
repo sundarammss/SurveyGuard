@@ -25,15 +25,16 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def duration_zscore(
     response_duration_ms: Optional[Union[int, float]],
-    enumerator_id: int,
+    enumerator_id: Optional[int],
     session: Optional[Session] = None,
     response_id: Optional[int] = None,
     population_responses: Optional[list[Any]] = None,
 ) -> tuple[Optional[float], bool]:
     """Compute z-score of total response duration against enumerator's own history.
 
-    Cold-start: If enumerator has fewer than 10 prior responses, falls back to
-    global population mean/stddev instead.
+    Cold-start / public response: If enumerator_id is None (public respondent) or the
+    enumerator has fewer than 10 prior responses, falls back to global population
+    mean/stddev instead.
 
     Returns:
         (zscore: float | None, used_fallback: bool)
@@ -47,17 +48,19 @@ def duration_zscore(
     global_durations = []
 
     if session is not None:
-        enum_query = (
-            session.query(Response.total_duration_ms, Response.duration_seconds)
-            .filter(Response.enumerator_id == enumerator_id)
-        )
-        if response_id is not None:
-            enum_query = enum_query.filter(Response.id != response_id)
-        for row in enum_query.all():
-            if row.total_duration_ms is not None:
-                enum_durations.append(float(row.total_duration_ms))
-            elif row.duration_seconds is not None:
-                enum_durations.append(float(row.duration_seconds) * 1000.0)
+        # Only query enumerator-specific history when we have a real enumerator
+        if enumerator_id is not None:
+            enum_query = (
+                session.query(Response.total_duration_ms, Response.duration_seconds)
+                .filter(Response.enumerator_id == enumerator_id)
+            )
+            if response_id is not None:
+                enum_query = enum_query.filter(Response.id != response_id)
+            for row in enum_query.all():
+                if row.total_duration_ms is not None:
+                    enum_durations.append(float(row.total_duration_ms))
+                elif row.duration_seconds is not None:
+                    enum_durations.append(float(row.duration_seconds) * 1000.0)
 
         global_query = session.query(Response.total_duration_ms, Response.duration_seconds)
         if response_id is not None:
@@ -76,16 +79,18 @@ def duration_zscore(
                 dur = float(getattr(r, "duration_seconds")) * 1000.0
             if dur is not None:
                 global_durations.append(float(dur))
-                if getattr(r, "enumerator_id", None) == enumerator_id:
+                if enumerator_id is not None and getattr(r, "enumerator_id", None) == enumerator_id:
                     enum_durations.append(float(dur))
 
-    if len(enum_durations) >= 10:
+    # Use enumerator history if we have enough data points
+    if enumerator_id is not None and len(enum_durations) >= 10:
         mean = float(np.mean(enum_durations))
         std = float(np.std(enum_durations))
         if std == 0.0:
             return 0.0, False
         return (duration_val - mean) / std, False
 
+    # Fall back to global baseline (also the only path for public responses)
     if len(global_durations) < 2:
         return 0.0, True
 
@@ -99,14 +104,24 @@ def duration_zscore(
 def gps_deviation(
     gps_lat: Optional[float],
     gps_lon: Optional[float],
-    enumerator_id: int,
+    enumerator_id: Optional[int],
     session: Optional[Session] = None,
     gps_available: bool = True,
     response_id: Optional[int] = None,
     population_responses: Optional[list[Any]] = None,
 ) -> Optional[float]:
-    """Compute distance in km from response's GPS to enumerator's historical centroid."""
+    """Compute distance in km from response's GPS to enumerator's historical centroid.
+
+    Returns None when:
+    - GPS was not available (gps_available=False)
+    - Coordinates are missing
+    - enumerator_id is None (public respondent — no enumerator centroid exists)
+    """
     if not gps_available or gps_lat is None or gps_lon is None:
+        return None
+
+    # Public respondents have no enumerator history to compare against
+    if enumerator_id is None:
         return None
 
     pts = []

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User, Survey, Response, Answer, Question
+from app.models import User, Survey, Response, Answer, Question, SurveyCollector
 from app.schemas import (
     ResponseSubmission, ResponseResponse, ResponseDetail, AnswerResponse,
 )
@@ -29,11 +29,34 @@ def submit_response(
     if not survey.is_active:
         raise HTTPException(status_code=400, detail="Survey is not active")
 
+    collector = (
+        db.query(SurveyCollector)
+        .filter(
+            SurveyCollector.survey_id == survey_id,
+            SurveyCollector.collector_type == "enumerator_app",
+        )
+        .first()
+    )
+    if collector and collector.status != "active":
+        raise HTTPException(
+            status_code=410,
+            detail="Enumerator collection channel is closed for this survey",
+        )
+
+    if current_user.role == "enumerator":
+        if not body.gps_available or body.gps_lat is None or body.gps_lng is None:
+            raise HTTPException(
+                status_code=400,
+                detail="GPS location is required for field enumerator survey submissions",
+            )
+
+
     timings_json = json.dumps([t.model_dump() for t in body.question_timings]) if body.question_timings else None
 
     response = Response(
         survey_id=survey_id,
         enumerator_id=current_user.id,
+        collector_id=collector.id if collector else None,
         duration_seconds=body.duration_seconds,
         gps_lat=body.gps_lat,
         gps_lng=body.gps_lng,
@@ -45,6 +68,7 @@ def submit_response(
         total_duration_ms=body.total_duration_ms,
         question_timings_json=timings_json,
     )
+
     db.add(response)
     db.flush()
 
@@ -85,17 +109,21 @@ def list_responses(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
-    """List all responses for a survey (admin only)."""
+    """List all responses for a survey (admin only).
+
+    Uses LEFT JOIN so public-link responses (enumerator_id=NULL) are included.
+    """
+    from sqlalchemy import outerjoin
     rows = (
         db.query(Response, User.name)
-        .join(User, Response.enumerator_id == User.id)
+        .outerjoin(User, Response.enumerator_id == User.id)
         .filter(Response.survey_id == survey_id)
         .all()
     )
     result = []
     for resp, enumerator_name in rows:
         r = ResponseResponse.model_validate(resp)
-        r.enumerator_name = enumerator_name
+        r.enumerator_name = enumerator_name  # None for public responses
         result.append(r)
     return result
 
@@ -111,7 +139,9 @@ def get_response_detail(
     if not response:
         raise HTTPException(status_code=404, detail="Response not found")
 
-    enumerator = db.query(User).filter(User.id == response.enumerator_id).first()
+    enumerator = None
+    if response.enumerator_id is not None:
+        enumerator = db.query(User).filter(User.id == response.enumerator_id).first()
 
     answers = []
     for ans in response.answers:

@@ -59,10 +59,15 @@ def build_feature_matrix(responses: list[Response], session: Session) -> pd.Data
     for resp in responses:
         survey_resps = responses_by_survey.get(resp.survey_id, [])
 
-        # Fetch other enumerator responses for Jaccard
-        other_enum_resps = [
-            r for r in survey_resps if r.enumerator_id != resp.enumerator_id
-        ]
+        # For enumerator responses: compare against other enumerators' responses.
+        # For public responses (enumerator_id=None): compare against all other
+        # responses in the survey, since there is no enumerator grouping.
+        if resp.enumerator_id is not None:
+            other_enum_resps = [
+                r for r in survey_resps if r.enumerator_id != resp.enumerator_id
+            ]
+        else:
+            other_enum_resps = [r for r in survey_resps if r.id != resp.id]
 
         # 1. duration_zscore
         duration_val = resp.total_duration_ms
