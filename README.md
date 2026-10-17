@@ -384,7 +384,7 @@ Project/
 │   ├── requirements.txt
 │   └── .env                                   ← Environment variables
 │
-└── Final_year_project/                        ← React 19 Frontend
+└── frontend/                                  ← React 19 Frontend
     ├── src/
     │   ├── routes/
     │   │   ├── admin/
@@ -432,6 +432,33 @@ POST /api/surveys/{id}/responses
 
 ## ⚡ Getting Started
 
+### Docker deployment
+
+The complete application can run as Docker containers: the React frontend,
+FastAPI API, Celery worker, MySQL, Redis, and Presidio services.
+
+```bash
+# From the project root
+cp .env.example .env
+# Edit .env and replace every password and SECRET_KEY value.
+docker compose up --build -d
+```
+
+Open `http://localhost:8080` (or the `APP_PORT` set in `.env`). The frontend
+proxies `/api` requests internally to the API container, so no frontend API URL
+configuration is required.
+
+To view service logs or stop the stack:
+
+```bash
+docker compose logs -f
+docker compose down
+```
+
+Database, Redis, and fraud-model data are stored in Docker volumes and remain
+available after `docker compose down`. Use `docker compose down -v` only when
+you deliberately want to erase that Docker data.
+
 ### 1. Backend Setup
 ```bash
 cd backend
@@ -457,7 +484,7 @@ python scripts/evaluate_fraud_detection.py --survey-id 1 --injection-rate 0.1 --
 
 ### 4. Frontend Setup & Build
 ```bash
-cd Final_year_project
+cd frontend
 pnpm install
 pnpm dev          # Dev server at http://localhost:5173
 pnpm build        # Production build in dist/

@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createActor } from 'xstate'
 import { motion, AnimatePresence } from 'motion/react'
-import { CheckCircle2, AlertCircle, RotateCcw, MapPin, MapPinOff } from 'lucide-react'
+import { CheckCircle2, AlertCircle, RotateCcw, MapPin, MapPinOff, ClipboardList, HelpCircle, ShieldCheck, Lock } from 'lucide-react'
 import { Header } from '@/components/layout/Header'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Card } from '@/components/ui/Card'
@@ -11,7 +11,8 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { createSurveyMachine } from '@/lib/survey-machine'
 import { useSurvey, useSubmitResponse } from '@/lib/queries'
 
-import { requestGpsPermission, type GpsCoordinates } from '@/lib/geolocation'
+import { requestGpsPermissionExtended, requestGpsPermission, type GpsCoordinates } from '@/lib/geolocation'
+
 import type { QuestionTiming } from '@/lib/schemas'
 
 export const Route = createFileRoute('/enumerator/surveys/$surveyId')({
@@ -35,26 +36,51 @@ function SurveyExecution() {
 
   const [state, setState] = useState<any>(undefined)
   const [machineError, setMachineError] = useState<string | null>(null)
-  const [gpsState, setGpsState] = useState<'requesting' | 'granted' | 'denied'>('requesting')
+  const [gpsState, setGpsState] = useState<'idle' | 'requesting' | 'granted' | 'denied'>('idle')
+  const [permissionBlocked, setPermissionBlocked] = useState(false)
 
-  // Request GPS permission before allowing enumerator to start
+  // Request GPS permission when enumerator clicks "Grant Location & Start Survey" or "Retry"
   const checkGps = useCallback(async () => {
     setGpsState('requesting')
-    const pos = await requestGpsPermission(8000)
-    if (pos && pos.lat != null && pos.lng != null) {
-      gpsStartRef.current = pos
+    const res = await requestGpsPermissionExtended(8000)
+    if (res.coords && res.coords.lat != null && res.coords.lng != null) {
+      gpsStartRef.current = res.coords
       setGpsState('granted')
+      setPermissionBlocked(false)
       startTimeRef.current = Date.now()
     } else {
       setGpsState('denied')
+      if (res.permissionState === 'denied') {
+        setPermissionBlocked(true)
+      }
     }
   }, [])
 
+  // Auto-listen to browser location permission changes (e.g. user unblocks location in address bar)
   useEffect(() => {
-    checkGps()
-  }, [checkGps, id])
+    if (typeof navigator === 'undefined' || !('permissions' in navigator)) return
+    let statusObj: PermissionStatus | null = null
 
-  // Initialize survey machine ONLY after GPS is granted
+    navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+      statusObj = status
+      const handleChange = () => {
+        if (status.state === 'granted') {
+          checkGps()
+        }
+      }
+      status.addEventListener('change', handleChange)
+    }).catch(() => {})
+
+    return () => {
+      if (statusObj) {
+        try {
+          statusObj.removeEventListener('change', () => {})
+        } catch { /* ignore */ }
+      }
+    }
+  }, [checkGps])
+
+  // Initialize survey machine ONLY after GPS permission is granted
   useEffect(() => {
     if (gpsState !== 'granted' || !survey?.questions || survey.questions.length === 0 || actorRef.current) return
 
@@ -70,7 +96,8 @@ function SurveyExecution() {
           const total_duration_ms = Math.max(0, Date.now() - startTimeRef.current)
           const duration_seconds = total_duration_ms / 1000
 
-          const gpsEnd = await requestGpsPermission()
+          const gpsEndRes = await requestGpsPermissionExtended(5000)
+          const gpsEnd = gpsEndRes.coords
           const gpsStart = gpsStartRef.current
           const gpsAvailable = !!(gpsStart || gpsEnd)
 
@@ -134,7 +161,72 @@ function SurveyExecution() {
     )
   }
 
-  // GPS Gate Rendering
+  // Pre-Start Overview & Permission Gate
+  if (gpsState === 'idle') {
+    return (
+      <>
+        <Header title={survey?.title || 'Survey Overview'} />
+        <PageContainer>
+          <div className="max-w-xl mx-auto py-12">
+            <Card className="p-8 space-y-6">
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--color-accent-muted)] text-[var(--color-accent)] text-xs font-semibold uppercase tracking-wider">
+                  <ClipboardList className="w-3.5 h-3.5" />
+                  Assigned Survey
+                </div>
+                <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">
+                  {survey?.title}
+                </h1>
+                {survey?.description && (
+                  <p className="text-[var(--color-text-secondary)] text-sm leading-relaxed">
+                    {survey.description}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 py-2">
+                <div className="p-4 rounded-xl bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] flex items-center gap-3">
+                  <HelpCircle className="w-5 h-5 text-[var(--color-accent)]" />
+                  <div>
+                    <div className="text-xs text-[var(--color-text-muted)]">Total Questions</div>
+                    <div className="text-lg font-semibold">{survey?.questions?.length ?? 0}</div>
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                  <div>
+                    <div className="text-xs text-[var(--color-text-muted)]">Paradata Tracking</div>
+                    <div className="text-sm font-semibold text-emerald-400">Active</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
+                  <MapPin className="w-4 h-4" />
+                  GPS Location Authorization Required
+                </div>
+                <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">
+                  SurveyGuard requires field enumerators to share GPS coordinates at survey start and completion to verify response authenticity. You must grant location access to start taking questions.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <Button variant="secondary" className="flex-1" onClick={() => navigate({ to: '/enumerator' })}>
+                  Back to Dashboard
+                </Button>
+                <Button className="flex-1" onClick={checkGps}>
+                  <MapPin className="w-4 h-4 mr-2" />
+                  Grant Location & Start Survey
+                </Button>
+              </div>
+            </Card>
+          </div>
+        </PageContainer>
+      </>
+    )
+  }
+
   if (gpsState === 'requesting') {
     return (
       <>
@@ -146,7 +238,7 @@ function SurveyExecution() {
             </div>
             <h1 className="text-2xl font-bold mb-2">Requesting Location Access</h1>
             <p className="text-[var(--color-text-secondary)] text-sm mb-6">
-              Field enumerators must grant GPS location access to start this survey. Please allow location permissions when prompted.
+              Field enumerators must grant GPS location access to start this survey. Please allow location permissions when prompted by your browser.
             </p>
             <LoadingSpinner />
           </div>
@@ -160,28 +252,56 @@ function SurveyExecution() {
       <>
         <Header title={survey?.title || 'GPS Access Required'} />
         <PageContainer>
-          <div className="max-w-md mx-auto text-center py-16">
-            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-              <MapPinOff className="w-10 h-10 text-red-500" />
-            </div>
-            <h1 className="text-2xl font-bold mb-3">GPS Location Required</h1>
-            <p className="text-[var(--color-text-secondary)] text-sm mb-8 leading-relaxed">
-              Field enumerators are required to provide GPS location data. You cannot start or take this survey without granting location access in your browser or device settings.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Button variant="secondary" onClick={() => navigate({ to: '/enumerator' })}>
-                Return to Dashboard
-              </Button>
-              <Button onClick={checkGps}>
-                <RotateCcw className="w-4 h-4 mr-2" />
-                Retry Location Access
-              </Button>
-            </div>
+          <div className="max-w-md mx-auto py-12">
+            <Card className="p-8 text-center space-y-6">
+              <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto">
+                <MapPinOff className="w-10 h-10 text-red-500" />
+              </div>
+
+              <div className="space-y-2">
+                <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">
+                  GPS Location Required
+                </h1>
+                <p className="text-[var(--color-text-secondary)] text-sm leading-relaxed">
+                  Field enumerators must share GPS location data to start and submit this survey.
+                </p>
+              </div>
+
+              {/* Instructions box for browser permission unblocking */}
+              <div className={`p-4 rounded-xl text-left space-y-3 transition-all ${
+                permissionBlocked 
+                  ? 'bg-amber-500/10 border-2 border-amber-500/60 ring-2 ring-amber-500/20' 
+                  : 'bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]'
+              }`}>
+                <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs uppercase tracking-wider">
+                  <Lock className="w-4 h-4" />
+                  How to unblock location in your browser
+                </div>
+                <ol className="text-xs text-[var(--color-text-secondary)] space-y-2 list-decimal list-inside leading-relaxed">
+                  <li>Look at the <strong>address bar</strong> at the very top of your screen.</li>
+                  <li>Click the <strong>Tune/Lock icon 🔒</strong> next to the website address.</li>
+                  <li>Find <strong>Location</strong> and change it from <em>Block</em> to <em>Allow</em>.</li>
+                  <li>Click <strong>Retry Location Access</strong> below.</li>
+                </ol>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <Button variant="secondary" className="flex-1" onClick={() => navigate({ to: '/enumerator' })}>
+                  Return to Dashboard
+                </Button>
+                <Button className="flex-1" onClick={checkGps}>
+                  <RotateCcw className="w-4 h-4 mr-2" />
+                  Retry Location Access
+                </Button>
+              </div>
+            </Card>
           </div>
         </PageContainer>
       </>
     )
   }
+
+
 
 
   if (surveyError) {

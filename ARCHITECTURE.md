@@ -36,7 +36,7 @@ The system follows a monolithic backend architecture with clear separation of co
 **Folder Structure:**
 
 ```
-Final_year_project/
+frontend/
   src/
     main.tsx                              # Entry: RouterProvider + QueryClientProvider
     index.css                             # TailwindCSS v4 + dark theme tokens
@@ -471,15 +471,15 @@ pnpm build  # Output in dist/
 | `backend/app/services/synthetic_demo/` | OpenDP differential privacy mechanisms |
 | `backend/tests/` | Backend test suite (7 test files, 27+ tests) |
 | `backend/migrations/` | Alembic database migration scripts |
-| `Final_year_project/` | React 19 frontend |
-| `Final_year_project/src/routes/login/` | Login portal (3 role-based forms) |
-| `Final_year_project/src/routes/admin/` | Admin pages (dashboard, surveys, anonymization, fraud, analytics, datasets) |
-| `Final_year_project/src/routes/enumerator/` | Enumerator survey-taking interface |
-| `Final_year_project/src/components/layout/` | Sidebar, header, page container, job notifications |
-| `Final_year_project/src/components/ui/` | 12 reusable UI primitives |
-| `Final_year_project/src/components/charts/` | Recharts chart components (3) |
-| `Final_year_project/src/components/survey-builder/` | React Flow survey editor components |
-| `Final_year_project/src/lib/` | API client, TanStack Query hooks, Zod schemas, XState machine |
+| `frontend/` | React 19 frontend |
+| `frontend/src/routes/login/` | Login portal (3 role-based forms) |
+| `frontend/src/routes/admin/` | Admin pages (dashboard, surveys, anonymization, fraud, analytics, datasets) |
+| `frontend/src/routes/enumerator/` | Enumerator survey-taking interface |
+| `frontend/src/components/layout/` | Sidebar, header, page container, job notifications |
+| `frontend/src/components/ui/` | 12 reusable UI primitives |
+| `frontend/src/components/charts/` | Recharts chart components (3) |
+| `frontend/src/components/survey-builder/` | React Flow survey editor components |
+| `frontend/src/lib/` | API client, TanStack Query hooks, Zod schemas, XState machine |
 | `skills/` | Frontend design guidance documentation |
 
 ---
