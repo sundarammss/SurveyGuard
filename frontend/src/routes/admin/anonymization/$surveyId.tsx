@@ -12,7 +12,7 @@
  *  6. Toast notification fired exactly once per terminal status transition.
  */
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { motion, AnimatePresence } from 'motion/react'
 import {
@@ -37,6 +37,10 @@ import { Table } from '@/components/ui/Table'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { useToast } from '@/components/ui/Toast'
 import type { AnonymizationRun } from '@/lib/schemas'
+import {
+  ResponsiveContainer, BarChart, Bar, Cell, CartesianGrid,
+  XAxis, YAxis, Tooltip, ReferenceLine,
+} from 'recharts'
 import {
   useSurvey,
   useSurveyResponses,
@@ -431,6 +435,144 @@ function ResultsTable({ runId }: ResultsTableProps) {
   )
 }
 
+// ─── k-Anonymity metrics ─────────────────────────────────────────────────────
+
+const CHIP_COLORS = {
+  accent: 'text-[var(--color-accent)] bg-[var(--color-accent-muted)] border-[var(--color-accent)]/30',
+  warning: 'text-[var(--color-warning)] bg-[var(--color-warning-muted)] border-[var(--color-warning)]/30',
+  danger: 'text-[var(--color-danger)] bg-[var(--color-danger-muted)] border-[var(--color-danger)]/30',
+  info: 'text-[var(--color-info)] bg-[var(--color-info-muted)] border-[var(--color-info)]/30',
+} as const
+
+function KStatChip({
+  label, value, color = 'accent',
+}: { label: string; value: string | number; color?: keyof typeof CHIP_COLORS }) {
+  return (
+    <div className={`px-4 py-3 rounded-xl border text-center ${CHIP_COLORS[color]}`}>
+      <p className="text-2xl font-bold">{value}</p>
+      <p className="text-xs mt-0.5 opacity-80">{label}</p>
+    </div>
+  )
+}
+
+function KAnonymityMetricsCard({ run }: { run: AnonymizationRun }) {
+  const { data: results, isLoading } = useAnonymizationResults(run.id, 1)
+
+  // Group-size distribution from equivalence_class_key occurrences (first
+  // page of results — same semantics as before).
+  const { groupSizeDist, belowK, totalRecords, redactionFailed } = useMemo(() => {
+    if (!results) {
+      return { groupSizeDist: [], belowK: 0, totalRecords: 0, redactionFailed: 0 }
+    }
+    const k = run.k_threshold
+    const groupMap = new Map<string, number>()
+    results.items.forEach((item) => {
+      groupMap.set(item.equivalence_class_key, (groupMap.get(item.equivalence_class_key) ?? 0) + 1)
+    })
+    const sizes = Array.from(groupMap.values())
+    const buckets = new Map<number, number>()
+    sizes.forEach((s) => buckets.set(s, (buckets.get(s) ?? 0) + 1))
+    const dist = Array.from(buckets.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([size, count]) => ({ size: `${size}`, count, belowK: size < k }))
+
+    const belowKCount = sizes.filter((s) => s < k).length
+    return {
+      groupSizeDist: dist,
+      belowK: belowKCount,
+      totalRecords: results.total,
+      redactionFailed: results.redaction_failed_count,
+    }
+  }, [results, run.k_threshold])
+
+  return (
+    <Card title="k-Anonymity Metrics" className="p-6">
+      {isLoading || !results ? (
+        <div className="h-[220px] rounded-xl bg-[var(--color-bg-tertiary)] animate-pulse" />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+            <KStatChip label="k Threshold" value={run.k_threshold} color="accent" />
+            <KStatChip label="Total Records" value={totalRecords} color="info" />
+            <KStatChip
+              label="Groups Below k"
+              value={belowK}
+              color={belowK === 0 ? 'accent' : 'danger'}
+            />
+            <KStatChip
+              label="Redaction Failures"
+              value={redactionFailed}
+              color={redactionFailed === 0 ? 'accent' : 'warning'}
+            />
+          </div>
+
+          {belowK > 0 && (
+            <div className="flex items-start gap-2 mb-4 p-3 rounded-xl bg-[var(--color-danger-muted)] border border-[var(--color-danger)]/30">
+              <AlertTriangle className="w-4 h-4 text-[var(--color-danger)] flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-[var(--color-danger)]">
+                <strong>{belowK} equivalence class{belowK > 1 ? 'es' : ''}</strong> have fewer than k={run.k_threshold} records. These groups may have been suppressed in the output.
+              </p>
+            </div>
+          )}
+
+          {groupSizeDist.length === 0 ? (
+            <p className="text-sm text-text-muted border border-dashed border-border rounded-xl p-6 text-center">
+              No equivalence-class data in this page of results.
+            </p>
+          ) : (
+            <div style={{ height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={groupSizeDist} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                  <XAxis
+                    dataKey="size"
+                    tick={{ fill: 'var(--color-text-secondary)', fontSize: 11 }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <YAxis tick={{ fill: 'var(--color-text-secondary)', fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--color-bg-secondary)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: '8px',
+                      color: 'var(--color-text-primary)',
+                      fontSize: '12px',
+                    }}
+                    cursor={{ fill: 'var(--color-bg-hover)' }}
+                    formatter={(v: unknown, _name: unknown, entry: { payload?: { belowK?: boolean } }) => {
+                      const num = typeof v === 'number' ? v : 0
+                      return [
+                        `${num} group${num !== 1 ? 's' : ''}${entry?.payload?.belowK ? ' — below k' : ''}`,
+                        'Equivalence classes',
+                      ]
+                    }}
+                  />
+                  <ReferenceLine x={String(run.k_threshold)} stroke="var(--color-warning)" strokeDasharray="4 2" strokeOpacity={0.7} />
+                  <Bar dataKey="count" name="Groups" radius={[4, 4, 0, 0]}>
+                    {groupSizeDist.map((entry, i) => (
+                      <Cell
+                        key={i}
+                        fill={entry.belowK ? 'var(--color-danger)' : 'var(--color-accent)'}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          <p className="text-xs text-text-muted mt-2">
+            Run #{run.id} · k={run.k_threshold}
+            {run.l_diversity_threshold ? ` · l=${run.l_diversity_threshold}` : ''}
+            {' · '}x-axis = equivalence-class size; dashed line = k threshold (first 50 records shown).
+          </p>
+        </>
+      )}
+    </Card>
+  )
+}
+
 // ─── Main page component ───────────────────────────────────────────────────────
 
 function AnonymizationPage() {
@@ -451,6 +593,17 @@ function AnonymizationPage() {
 
   // Poll run status — stops automatically when terminal
   const { data: run } = useAnonymizationRun(effectiveRunId)
+
+  // k-Anonymity metrics are shown for the viewed run when it completed,
+  // otherwise for the most recent completed run of this survey.
+  const metricsRun = useMemo(() => {
+    if (run?.status === 'completed') return run
+    return (
+      [...(surveyRuns ?? [])]
+        .filter((r) => r.status === 'completed')
+        .sort((a, b) => b.id - a.id)[0] ?? null
+    )
+  }, [run, surveyRuns])
 
   const { showToast } = useToast()
 
@@ -486,7 +639,7 @@ function AnonymizationPage() {
 
   return (
     <>
-      <Header title="Anonymization Pipeline">
+      <Header kicker="Privacy / k-anonymity" title="Anonymization Pipeline">
         {run && (
           <div className="flex items-center gap-2 text-sm text-text-secondary">
             <span>Run</span>
@@ -585,6 +738,9 @@ function AnonymizationPage() {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* k-Anonymity metrics — for the run being viewed (or the latest completed run) */}
+          {metricsRun && <KAnonymityMetricsCard run={metricsRun} />}
 
           {/* Run History Section */}
           {surveyRuns && surveyRuns.length > 0 && (

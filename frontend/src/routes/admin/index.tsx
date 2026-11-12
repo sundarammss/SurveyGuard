@@ -16,7 +16,7 @@ function AdminDashboard() {
   if (isLoading) {
     return (
       <>
-        <Header title="Dashboard" />
+        <Header kicker="Console" title="Operations Dashboard" />
         <PageContainer>
           <div className="flex justify-center py-20"><LoadingSpinner /></div>
         </PageContainer>
@@ -25,52 +25,26 @@ function AdminDashboard() {
   }
 
   const cards = [
-    {
-      title: 'Active Surveys',
-      value: stats?.active_surveys || 0,
-      icon: ClipboardList,
-      color: 'text-[var(--color-accent)]',
-      bg: 'bg-[var(--color-accent-muted)]',
-    },
-    {
-      title: 'Total Responses',
-      value: stats?.total_responses || 0,
-      icon: Users,
-      color: 'text-[var(--color-info)]',
-      bg: 'bg-[var(--color-info-muted)]',
-    },
-    {
-      title: 'Pending Reviews',
-      value: stats?.pending_fraud_reviews || 0,
-      icon: ShieldAlert,
-      color: 'text-[var(--color-warning)]',
-      bg: 'bg-[var(--color-warning-muted)]',
-    },
-    {
-      title: 'Last Anonymized Run',
-      value: stats?.last_anonymized_run ? new Date(stats.last_anonymized_run).toLocaleDateString() : 'Never',
-      icon: Lock,
-      color: 'text-[var(--color-text-secondary)]',
-      bg: 'bg-[var(--color-bg-tertiary)]',
-    },
+    { title: 'Active Surveys', value: stats?.active_surveys || 0, icon: ClipboardList },
+    { title: 'Total Responses', value: stats?.total_responses || 0, icon: Users },
+    { title: 'Pending Reviews', value: stats?.pending_fraud_reviews || 0, icon: ShieldAlert },
+    { title: 'Last Anonymized Run', value: stats?.last_anonymized_run ? new Date(stats.last_anonymized_run).toLocaleDateString() : 'Never', icon: Lock },
   ]
 
   return (
     <>
-      <Header title="Dashboard" />
+      <Header kicker="Console" title="Operations Dashboard" />
       <PageContainer>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          {cards.map((card, i) => (
-            <Card key={i} className="p-6">
-              <div className="flex items-center justify-between mb-4">
-                <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${card.bg}`}>
-                  <card.icon className={`w-6 h-6 ${card.color}`} />
-                </div>
+          {cards.map((card) => (
+            <Card key={card.title} className="p-5 flex flex-col">
+              <div className="flex items-center justify-between pb-4 border-b border-border">
+                <p className="kicker">{card.title}</p>
+                <card.icon className="w-4 h-4 text-text-muted" strokeWidth={1.5} />
               </div>
-              <div>
-                <p className="text-[var(--color-text-secondary)] text-sm font-medium mb-1">{card.title}</p>
-                <h3 className="text-3xl font-bold text-[var(--color-text-primary)]">{card.value}</h3>
-              </div>
+              <p className="font-display text-[40px] leading-none font-semibold tracking-tight text-text-primary mt-4">
+                {card.value}
+              </p>
             </Card>
           ))}
         </div>

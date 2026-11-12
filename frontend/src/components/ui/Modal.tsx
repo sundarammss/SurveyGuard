@@ -37,7 +37,7 @@ export function Modal({ open, onClose, title, children, size = 'md' }: ModalProp
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-[#242a21]/45"
             onClick={onClose}
           />
           <motion.div
@@ -45,11 +45,11 @@ export function Modal({ open, onClose, title, children, size = 'md' }: ModalProp
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ duration: 0.2 }}
-            className={`relative w-full ${sizeClasses[size]} rounded-xl border border-border bg-bg-secondary p-6 shadow-2xl mx-4`}
+            className={`relative w-full ${sizeClasses[size]} rounded-[10px] border border-border-light bg-bg-secondary p-6 shadow-[0_24px_60px_-12px_rgba(36,42,33,0.35)] mx-4`}
           >
             {title && (
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-text-primary">{title}</h2>
+                <h2 className="font-display text-lg font-semibold text-text-primary">{title}</h2>
                 <button
                   onClick={onClose}
                   className="rounded-lg p-1.5 text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors"

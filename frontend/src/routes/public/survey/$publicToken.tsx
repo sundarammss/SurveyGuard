@@ -21,36 +21,36 @@ type ErrorCode = 'not_found' | 'closed' | 'expired' | 'limit_reached' | 'generic
 const ERROR_CONFIG: Record<ErrorCode, { icon: typeof AlertCircle; iconClass: string; bgClass: string; title: string; body: string }> = {
   not_found: {
     icon: AlertCircle,
-    iconClass: 'text-red-400',
-    bgClass: 'bg-red-500/10',
+    iconClass: 'text-danger',
+    bgClass: 'bg-danger-muted',
     title: 'Survey Not Found',
     body: 'The link you followed is invalid or the survey no longer exists.',
   },
   closed: {
     icon: Lock,
-    iconClass: 'text-yellow-400',
-    bgClass: 'bg-yellow-500/10',
+    iconClass: 'text-warning',
+    bgClass: 'bg-warning-muted',
     title: 'Survey Closed',
     body: 'This survey is no longer accepting responses.',
   },
   expired: {
     icon: Clock,
-    iconClass: 'text-orange-400',
-    bgClass: 'bg-orange-500/10',
+    iconClass: 'text-warning',
+    bgClass: 'bg-warning-muted',
     title: 'Survey Link Expired',
     body: 'This survey link has passed its expiry date.',
   },
   limit_reached: {
     icon: AlertTriangle,
-    iconClass: 'text-yellow-400',
-    bgClass: 'bg-yellow-500/10',
+    iconClass: 'text-warning',
+    bgClass: 'bg-warning-muted',
     title: 'Response Limit Reached',
     body: 'This survey has collected all the responses it needs. Thank you for your interest!',
   },
   generic: {
     icon: AlertCircle,
-    iconClass: 'text-red-400',
-    bgClass: 'bg-red-500/10',
+    iconClass: 'text-danger',
+    bgClass: 'bg-danger-muted',
     title: 'Something Went Wrong',
     body: 'An unexpected error occurred. Please try refreshing the page.',
   },
@@ -86,8 +86,8 @@ function ThankYouScreen({ title }: { title: string }) {
         animate={{ opacity: 1, scale: 1 }}
         className="max-w-md w-full text-center"
       >
-        <div className="w-20 h-20 bg-green-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-          <CheckCircle2 className="w-10 h-10 text-green-400" />
+        <div className="w-20 h-20 bg-accent-muted rounded-full flex items-center justify-center mx-auto mb-6">
+          <CheckCircle2 className="w-10 h-10 text-accent" />
         </div>
         <h1 className="text-3xl font-bold mb-3 text-[var(--color-text-primary)]">Thank You!</h1>
         <p className="text-[var(--color-text-secondary)]">

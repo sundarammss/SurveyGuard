@@ -18,9 +18,6 @@ import type {
   BranchSuggestion,
   AnonymizedRecord,
   DashboardStats,
-  ResponsesOverTime,
-  AnswerDistribution,
-  FraudDistributionItem,
   AnonymizationRun,
   AnonymizationRunCreateInput,
   AnonymizationResults,
@@ -32,6 +29,15 @@ import type {
   CollectorCreateInput,
   PublicSurvey,
   PublicResponseSubmissionInput,
+  ParquetStatus,
+  ParquetSummary,
+  ParquetDistribution,
+  ParquetNumericSummary,
+  ParquetTrend,
+  ParquetMissingAnalysis,
+  ParquetExportSummary,
+  ParquetCompletion,
+  ParquetCrossTab,
 } from './schemas';
 
 // =======================================
@@ -340,22 +346,24 @@ export function useLatestAnonymizationRun(surveyId: number) {
   });
 }
 
-export function useAllAnonymizationRuns(status?: string) {
+export function useAllAnonymizationRuns(status?: string, enabled = true) {
   return useQuery<AnonymizationRun[]>({
     queryKey: ['anonymization-runs', 'all', status],
     queryFn: () => {
       const qs = status ? `?status=${status}` : '';
       return api.get(`/api/anonymization-runs${qs}`);
     },
-    refetchInterval: 3000, // Poll every 3s for background notification panel
+    enabled,
+    refetchInterval: enabled ? 3000 : false, // Poll every 3s while visible
   });
 }
 
-export function useRedisQueueInspector() {
+export function useRedisQueueInspector(enabled = true) {
   return useQuery({
     queryKey: ['anonymization-runs', 'redis-queue'],
     queryFn: () => api.get<any>('/api/anonymization-runs/redis-queue'),
-    refetchInterval: 3000,
+    enabled,
+    refetchInterval: enabled ? 3000 : false,
   });
 }
 
@@ -366,35 +374,6 @@ export function useDashboardStats() {
   return useQuery<DashboardStats>({
     queryKey: ['analytics', 'dashboard'],
     queryFn: () => api.get('/api/analytics/dashboard'),
-  });
-}
-
-export function useResponsesOverTime(surveyId?: number) {
-  return useQuery<ResponsesOverTime[]>({
-    queryKey: ['analytics', 'responses-over-time', surveyId],
-    queryFn: () => {
-      const qs = surveyId ? `?survey_id=${surveyId}` : '';
-      return api.get(`/api/analytics/responses-over-time${qs}`);
-    },
-  });
-}
-
-export function useAnswerDistribution(surveyId: number, questionId: number) {
-  return useQuery<AnswerDistribution[]>({
-    queryKey: ['analytics', 'answer-distribution', surveyId, questionId],
-    queryFn: () =>
-      api.get(`/api/analytics/answer-distribution?survey_id=${surveyId}&question_id=${questionId}`),
-    enabled: !!surveyId && !!questionId,
-  });
-}
-
-export function useFraudDistribution(surveyId?: number) {
-  return useQuery<FraudDistributionItem[]>({
-    queryKey: ['analytics', 'fraud-distribution', surveyId],
-    queryFn: () => {
-      const qs = surveyId ? `?survey_id=${surveyId}` : '';
-      return api.get(`/api/analytics/fraud-distribution${qs}`);
-    },
   });
 }
 
@@ -538,5 +517,95 @@ export function useSubmitPublicResponse(publicToken: string) {
   return useMutation({
     mutationFn: (data: PublicResponseSubmissionInput) =>
       api.post(`/api/public/surveys/${publicToken}/responses`, data),
+  });
+}
+
+// =======================================
+// Parquet analytics (DuckDB over published files)
+// =======================================
+export function useParquetStatus(surveyId?: number) {
+  return useQuery<ParquetStatus>({
+    queryKey: ['analytics', 'parquet', 'status', surveyId],
+    queryFn: () => api.get(`/api/analytics/parquet/status/${surveyId}`),
+    enabled: !!surveyId,
+  });
+}
+
+export function useParquetSummary(surveyId: number) {
+  return useQuery<ParquetSummary>({
+    queryKey: ['analytics', 'parquet', 'summary', surveyId],
+    queryFn: () => api.get(`/api/analytics/parquet/summary/${surveyId}`),
+    enabled: !!surveyId,
+    retry: false, // 404 = not exported yet → surfaced as an empty state
+  });
+}
+
+export function useParquetAnswerDistribution(surveyId: number, questionId: number) {
+  return useQuery<ParquetDistribution>({
+    queryKey: ['analytics', 'parquet', 'answer-distribution', surveyId, questionId],
+    queryFn: () =>
+      api.get(`/api/analytics/parquet/answer-distribution/${surveyId}/${questionId}`),
+    enabled: !!surveyId && !!questionId,
+    retry: false,
+  });
+}
+
+export function useParquetNumericSummary(surveyId: number, questionId: number) {
+  return useQuery<ParquetNumericSummary>({
+    queryKey: ['analytics', 'parquet', 'numeric-summary', surveyId, questionId],
+    queryFn: () =>
+      api.get(`/api/analytics/parquet/numeric-summary/${surveyId}/${questionId}`),
+    enabled: !!surveyId && !!questionId,
+    retry: false,
+  });
+}
+
+export function useParquetTrend(surveyId: number, days = 90) {
+  return useQuery<ParquetTrend>({
+    queryKey: ['analytics', 'parquet', 'trend', surveyId, days],
+    queryFn: () => api.get(`/api/analytics/parquet/trend/${surveyId}?days=${days}`),
+    enabled: !!surveyId,
+    retry: false,
+  });
+}
+
+export function useParquetMissingAnalysis(surveyId: number) {
+  return useQuery<ParquetMissingAnalysis>({
+    queryKey: ['analytics', 'parquet', 'missing', surveyId],
+    queryFn: () => api.get(`/api/analytics/parquet/missing/${surveyId}`),
+    enabled: !!surveyId,
+    retry: false,
+  });
+}
+
+export function useParquetExport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<ParquetExportSummary>('/api/analytics/parquet/export'),
+    onSuccess: () => {
+      // Tiger-file data changed → refresh every downstream query
+      qc.invalidateQueries({ queryKey: ['analytics', 'parquet'] });
+    },
+  });
+}
+
+export function useParquetCompletion(surveyId: number) {
+  return useQuery<ParquetCompletion>({
+    queryKey: ['analytics', 'parquet', 'completion', surveyId],
+    queryFn: () => api.get(`/api/analytics/parquet/completion/${surveyId}`),
+    enabled: !!surveyId,
+    retry: false,
+  });
+}
+
+export function useParquetCrossTab(surveyId: number, rowQuestionId: number | null, colQuestionId: number | null) {
+  return useQuery<ParquetCrossTab>({
+    queryKey: ['analytics', 'parquet', 'cross-tab', surveyId, rowQuestionId, colQuestionId],
+    queryFn: () =>
+      api.get(
+        `/api/analytics/parquet/cross-tab/${surveyId}?row_question_id=${rowQuestionId}&col_question_id=${colQuestionId}`,
+      ),
+    enabled: !!surveyId && !!rowQuestionId && !!colQuestionId && rowQuestionId !== colQuestionId,
+    retry: false,
   });
 }

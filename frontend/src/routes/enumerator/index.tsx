@@ -16,7 +16,7 @@ function EnumeratorDashboard() {
 
   return (
     <>
-      <Header title="My Assigned Surveys" />
+      <Header kicker="Field operations" title="My Assigned Surveys" />
       <PageContainer>
         {isLoading ? (
           <div className="flex justify-center py-20"><LoadingSpinner /></div>

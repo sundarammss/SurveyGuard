@@ -647,7 +647,7 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
           <div className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-xl p-3 text-[10px] text-[var(--color-text-muted)] space-y-1.5 max-w-[200px]">
             <p className="font-semibold text-[var(--color-text-secondary)] text-xs mb-2">How to use</p>
             <div className="flex items-center gap-2">
-              <div className="w-2.5 h-2.5 rounded-full border-2 border-emerald-400 bg-[var(--color-bg-tertiary)]" />
+              <div className="w-2.5 h-2.5 rounded-full border-2 border-accent bg-[var(--color-bg-tertiary)]" />
               <span>Drag handle to connect</span>
             </div>
             <div className="flex items-center gap-2">
@@ -673,7 +673,7 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
       {showAIPanel && (
         <div className="absolute bottom-0 left-0 right-0 z-40 animate-in slide-in-from-bottom-4 duration-300">
           <div
-            className="mx-4 mb-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-2xl"
+            className="mx-4 mb-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[10px] overflow-hidden shadow-[0_18px_44px_-12px_rgba(36,42,33,0.4)]"
             style={{ maxHeight: '52%', display: 'flex', flexDirection: 'column' }}
           >
             {/* Header */}
@@ -725,7 +725,7 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
                     className={`
                       p-3 rounded-xl border transition-all cursor-pointer select-none
                       ${isApplied
-                        ? 'border-emerald-500/40 bg-emerald-500/5 opacity-70 cursor-default'
+                        ? 'border-accent/40 bg-accent-muted opacity-70 cursor-default'
                         : isSel
                           ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]/30'
                           : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:border-[var(--color-border-light)]'
@@ -736,7 +736,7 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
                       {/* Checkbox */}
                       <div className="flex-shrink-0 mt-0.5">
                         {isApplied
-                          ? <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          ? <CheckCircle2 className="w-4 h-4 text-accent" />
                           : isSel
                             ? <CheckSquare className="w-4 h-4 text-[var(--color-accent)]" />
                             : <Square className="w-4 h-4 text-[var(--color-text-muted)]" />
@@ -760,7 +760,7 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
                             Q{toQ?.order ?? s.to_question_id}: {toQ?.text?.slice(0, 28)}{(toQ?.text?.length ?? 0) > 28 ? '…' : ''}
                           </span>
                           {isApplied && (
-                            <span className="text-[10px] text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-full font-medium">
+                            <span className="text-[10px] text-accent bg-accent-muted px-1.5 py-0.5 rounded-full font-medium">
                               Applied
                             </span>
                           )}
@@ -831,10 +831,10 @@ function FlowEditorInner({ surveyId, questions, branchRules }: FlowEditorInnerPr
             absolute top-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium border
             animate-in fade-in slide-in-from-top-2 duration-200
             ${toast.type === 'success'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+              ? 'bg-accent-muted border-accent/30 text-accent'
               : toast.type === 'error'
-              ? 'bg-red-500/10 border-red-500/30 text-red-400'
-              : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+              ? 'bg-danger-muted border-danger/30 text-danger'
+              : 'bg-warning-muted border-warning/30 text-warning'
             }
           `}
         >

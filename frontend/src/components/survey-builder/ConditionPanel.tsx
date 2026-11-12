@@ -126,7 +126,7 @@ export function ConditionPanel({ pending, onConfirm, onCancel }: ConditionPanelP
               <select
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                className="flex-1 bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] text-[var(--color-text-primary)] text-sm rounded-lg px-3 py-2 outline-none focus:border-[var(--color-accent)] transition-colors"
+                className="flex-1 bg-bg-tertiary border border-border text-[var(--color-text-primary)] text-sm rounded-lg px-3 py-2 outline-none focus:border-[var(--color-accent)] transition-colors"
               >
                 <option value="">Select answer...</option>
                 {fromOptions.map((opt: string) => (

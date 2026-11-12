@@ -44,7 +44,7 @@
 | 8 | **K-Anonymity Pipeline** | k-anonymity + l-diversity on survey responses via async Celery workers |
 | 9 | **External Dataset Pipeline** | Upload CSV/Excel, map column roles, run k-anonymity, purge raw data |
 | 10 | **DP Synthetic Demo** | OpenDP Laplace + k-RR mechanisms, ε-slider, side-by-side distribution charts |
-| 11 | **Analytics Dashboard** | Response trends, fraud distribution, answer frequency, k-anonymity metrics |
+| 11 | **Analytics Dashboard** | Survey Analytics workspace (trends, question breakdowns, cross-tabs, data quality) over DuckDB/Parquet; fraud and k-anonymity visuals live in Fraud Detection / Anonymization |
 | 12 | **Admin Dashboard** | Real-time stats, active run monitoring, system overview |
 
 ---
@@ -270,13 +270,15 @@ Applies formal ε-Differential Privacy mechanisms to each column independently a
 
 ### 11. 📊 Analytics Dashboard
 
-Comprehensive data analytics at `/admin/analytics`.
+Survey Analytics workspace at `/admin/analytics/parquet` — DuckDB aggregates over the published Parquet generation. Fraud scoring visuals live in the **Fraud Detection** tab (`/admin/fraud`): suspicion-score histogram plus per-enumerator average score (bar chart + sortable table with click-to-filter). k-Anonymity metrics live in the Anonymization pipeline detail page (`/admin/anonymization/$surveyId`).
 
-**Sections:**
-- **Response Trends**: Line/bar chart of survey responses over time (daily/weekly date-fns formatting)
-- **Fraud Distribution**: Distribution of suspicion scores across enumerators
-- **Answer Frequency**: Per-question answer choice distribution bar charts
-- **k-Anonymity Metrics**: Equivalence class group size distribution and suppression rates
+**Survey Analytics** (`/admin/analytics/parquet`) tabs:
+- **Overview tab**: KPI strip (submissions, full-completion rate, avg answer rate, unanswered count), 30/90/180-day submission trend with PNG export, completion donut, lowest-answer-rate questions
+- **Questions tab**: Searchable question navigator with per-question answer rates; detail panel with distribution charts/tables (CSV export), numeric stats (mean/percentiles) and free-text privacy notes
+- **Cross-tab tab**: Crosstabulation of any two non-free-text questions — stacked bar chart + heat table with row-share percentages (multi-select exploded per option; numeric/date/free-text excluded)
+- **Data quality tab**: Completion-depth distribution (fully/partial/untouched) and a searchable, CSV-exportable non-response table with per-question answer-rate bars
+- **Pipeline tab**: Outbox status (exported/pending/failed), manual bounded export trigger, privacy-by-construction notice
+- Survey selector scopes the whole workspace; every figure is an aggregate — no endpoint in this layer can list individual responses
 
 ---
 
@@ -482,7 +484,21 @@ source .venv/bin/activate
 python scripts/evaluate_fraud_detection.py --survey-id 1 --injection-rate 0.1 --seed 42
 ```
 
-### 4. Frontend Setup & Build
+### 4. Add Sample Survey Responses
+After running the base seed, add deterministic sample responses to the seeded
+water-and-sanitation survey:
+
+```bash
+cd backend
+uv run python scripts/add_sample_responses.py
+```
+
+Use `--count`, `--seed`, or `--survey-id` to customize the import. The script
+is safe to run repeatedly with the same seed; previously added sample
+responses are skipped. Each response also creates an analytics outbox row for
+the Celery export worker.
+
+### 5. Frontend Setup & Build
 ```bash
 cd frontend
 pnpm install

@@ -13,6 +13,7 @@ router = APIRouter(prefix="/api", tags=["Responses"])
 
 import json
 from app.services.fraud_detection.tasks import score_new_response
+from app.services.analytics.service import add_outbox_row
 
 
 @router.post("/surveys/{survey_id}/responses", response_model=ResponseResponse, status_code=status.HTTP_201_CREATED)
@@ -81,6 +82,11 @@ def submit_response(
         )
         db.add(answer)
 
+    # Transactional outbox: the analytics queue row is committed atomically
+    # with the submission itself (NOT a dual write — the Parquet export is a
+    # separate, retryable background step driven by this row).
+    add_outbox_row(db, response.id, survey_id)
+
     db.commit()
     db.refresh(response)
 
@@ -90,6 +96,15 @@ def submit_response(
     except Exception as exc:
         import logging
         logging.getLogger(__name__).warning("Failed to queue score_new_response task: %s", exc)
+
+    # Asynchronous outbox export (bounded batch). Failure to enqueue is
+    # non-fatal: rows stay pending and any later export run picks them up.
+    try:
+        from app.services.analytics.tasks import export_analytics_batch
+        export_analytics_batch.delay()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to queue export_analytics_batch task: %s", exc)
 
     return ResponseResponse(
         id=response.id,

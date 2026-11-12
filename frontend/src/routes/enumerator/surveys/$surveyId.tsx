@@ -193,16 +193,16 @@ function SurveyExecution() {
                   </div>
                 </div>
                 <div className="p-4 rounded-xl bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] flex items-center gap-3">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                  <ShieldCheck className="w-5 h-5 text-accent" />
                   <div>
                     <div className="text-xs text-[var(--color-text-muted)]">Paradata Tracking</div>
-                    <div className="text-sm font-semibold text-emerald-400">Active</div>
+                    <div className="text-sm font-semibold text-accent">Active</div>
                   </div>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
-                <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
+              <div className="p-4 rounded-xl bg-warning-muted border border-warning/25 space-y-1.5">
+                <div className="flex items-center gap-2 text-warning font-semibold text-sm">
                   <MapPin className="w-4 h-4" />
                   GPS Location Authorization Required
                 </div>
@@ -254,8 +254,8 @@ function SurveyExecution() {
         <PageContainer>
           <div className="max-w-md mx-auto py-12">
             <Card className="p-8 text-center space-y-6">
-              <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto">
-                <MapPinOff className="w-10 h-10 text-red-500" />
+              <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto">
+                <MapPinOff className="w-10 h-10 text-danger" />
               </div>
 
               <div className="space-y-2">
@@ -270,10 +270,10 @@ function SurveyExecution() {
               {/* Instructions box for browser permission unblocking */}
               <div className={`p-4 rounded-xl text-left space-y-3 transition-all ${
                 permissionBlocked 
-                  ? 'bg-amber-500/10 border-2 border-amber-500/60 ring-2 ring-amber-500/20' 
+                  ? 'bg-warning-muted border-2 border-warning/60 ring-2 ring-warning/20' 
                   : 'bg-[var(--color-bg-tertiary)] border border-[var(--color-border)]'
               }`}>
-                <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs uppercase tracking-wider">
+                <div className="flex items-center gap-2 text-warning font-semibold text-xs uppercase tracking-wider">
                   <Lock className="w-4 h-4" />
                   How to unblock location in your browser
                 </div>
@@ -310,8 +310,8 @@ function SurveyExecution() {
         <Header title="Survey Error" />
         <PageContainer>
           <div className="max-w-xl mx-auto text-center py-20">
-            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-              <AlertCircle className="w-10 h-10 text-red-500" />
+            <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
+              <AlertCircle className="w-10 h-10 text-danger" />
             </div>
             <h1 className="text-3xl font-bold mb-4">Failed to Load Survey</h1>
             <p className="text-text-secondary mb-8">
@@ -330,8 +330,8 @@ function SurveyExecution() {
         <Header title="Survey Error" />
         <PageContainer>
           <div className="max-w-xl mx-auto text-center py-20">
-            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-              <AlertCircle className="w-10 h-10 text-red-500" />
+            <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
+              <AlertCircle className="w-10 h-10 text-danger" />
             </div>
             <h1 className="text-3xl font-bold mb-4">Survey Error</h1>
             <p className="text-text-secondary mb-8">{machineError}</p>
@@ -395,8 +395,8 @@ function SurveyExecution() {
         <Header title="Submission Failed" />
         <PageContainer>
           <div className="max-w-xl mx-auto text-center py-20">
-            <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6">
-              <AlertCircle className="w-10 h-10 text-red-500" />
+            <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
+              <AlertCircle className="w-10 h-10 text-danger" />
             </div>
             <h1 className="text-3xl font-bold mb-4">Submission Failed</h1>
             <p className="text-text-secondary mb-8">

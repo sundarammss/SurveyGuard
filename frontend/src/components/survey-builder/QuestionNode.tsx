@@ -13,18 +13,18 @@ interface QuestionNodeData {
 
 const TYPE_COLORS = {
   single_select: {
-    border: '#10b981',
-    badge: 'bg-emerald-500/15 text-emerald-400',
+    border: '#14532d',
+    badge: 'bg-accent-muted text-accent',
     label: 'Single select',
   },
   multi_select: {
-    border: '#3b82f6',
-    badge: 'bg-blue-500/15 text-blue-400',
+    border: '#155e75',
+    badge: 'bg-info-muted text-info',
     label: 'Multi select',
   },
   free_text: {
-    border: '#a855f7',
-    badge: 'bg-purple-500/15 text-purple-400',
+    border: '#8a5a18',
+    badge: 'bg-warning-muted text-warning',
     label: 'Free text',
   },
 }
@@ -47,12 +47,12 @@ export function QuestionNode({ data }: { data: QuestionNodeData }) {
   return (
     <div
       style={{
-        borderColor: isTarget ? '#10b981' : colors.border,
+        borderColor: isTarget ? '#14532d' : colors.border,
         boxShadow: isTarget ? `0 0 0 2px ${colors.border}44` : undefined,
       }}
       className={`
         bg-[var(--color-bg-secondary)] rounded-xl border-2 w-[280px] transition-all duration-150
-        ${isTarget ? 'scale-[1.02] ring-2 ring-emerald-500/30' : ''}
+        ${isTarget ? 'scale-[1.02] ring-2 ring-accent/25' : ''}
       `}
     >
       {/* Target handle at top — receives connections */}
@@ -63,8 +63,8 @@ export function QuestionNode({ data }: { data: QuestionNodeData }) {
         style={{
           width: 14,
           height: 14,
-          background: isTarget ? '#10b981' : 'var(--color-bg-tertiary)',
-          border: `2px solid ${isTarget ? '#10b981' : 'var(--color-border-light)'}`,
+          background: isTarget ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+          border: `2px solid ${isTarget ? 'var(--color-accent)' : 'var(--color-border-light)'}`,
           transition: 'all 0.15s',
         }}
       />

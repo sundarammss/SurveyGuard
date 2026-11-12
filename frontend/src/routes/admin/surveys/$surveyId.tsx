@@ -112,7 +112,7 @@ function QuestionModal({ mode, initial, isLoading, onSave, onClose }: QuestionMo
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
-        className="w-full max-w-xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[10px] overflow-hidden shadow-[0_18px_44px_-12px_rgba(36,42,33,0.4)]"
         style={{ maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
       >
         {/* Header */}
@@ -354,7 +354,7 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div
-        className="w-full max-w-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-[10px] overflow-hidden shadow-[0_18px_44px_-12px_rgba(36,42,33,0.4)]"
         style={{ maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
       >
         {/* Header */}
@@ -501,7 +501,7 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
                       className={`
                         relative p-4 rounded-xl border transition-all cursor-pointer select-none
                         ${isAdded
-                          ? 'border-emerald-500/40 bg-emerald-500/5 opacity-60 cursor-default'
+                          ? 'border-accent/40 bg-accent-muted opacity-60 cursor-default'
                           : isSel
                             ? 'border-[var(--color-accent)] bg-[var(--color-accent-muted)]/30'
                             : 'border-[var(--color-border)] bg-[var(--color-bg-tertiary)] hover:border-[var(--color-border-light)]'
@@ -512,7 +512,7 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
                         {/* Checkbox */}
                         <div className="flex-shrink-0 mt-0.5">
                           {isAdded ? (
-                            <Check className="w-4 h-4 text-emerald-500" />
+                            <Check className="w-4 h-4 text-accent" />
                           ) : isAdding ? (
                             <div className="w-4 h-4 border-2 border-[var(--color-accent)] border-t-transparent rounded-full animate-spin" />
                           ) : isSel ? (
@@ -526,23 +526,23 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
                           {/* Badges */}
                           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium capitalize ${
-                              c.type === 'single_select' ? 'bg-emerald-500/15 text-emerald-400' :
-                              c.type === 'multi_select' ? 'bg-blue-500/15 text-blue-400' :
-                              'bg-purple-500/15 text-purple-400'
+                              c.type === 'single_select' ? 'bg-accent-muted text-accent' :
+                              c.type === 'multi_select' ? 'bg-info-muted text-info' :
+                              'bg-warning-muted text-warning'
                             }`}>
                               {c.type.replace(/_/g, ' ')}
                             </span>
                             {c.validation_status === 'valid' ? (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-400">
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-accent-muted text-accent">
                                 ✓ Valid
                               </span>
                             ) : (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-400">
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-warning-muted text-warning">
                                 ⚠ Review
                               </span>
                             )}
                             {isAdded && (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-500">
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-accent-muted text-accent">
                                 Added to survey
                               </span>
                             )}
@@ -567,7 +567,7 @@ function AIGenerateModal({ surveyId, currentQuestionCount, onClose }: AIGenerate
 
                           {/* Validation notes */}
                           {c.validation_notes && (
-                            <p className="mt-1.5 text-[11px] text-amber-400 flex items-center gap-1">
+                            <p className="mt-1.5 text-[11px] text-warning flex items-center gap-1">
                               <AlertCircle className="w-3 h-3 flex-shrink-0" />
                               {c.validation_notes}
                             </p>
@@ -685,7 +685,7 @@ function CollectorsView({ surveyId }: { surveyId: number }) {
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center gap-3">
-                    <div className={`p-2 rounded-lg ${isPublic ? 'bg-purple-500/10 text-purple-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                    <div className={`p-2 rounded-lg ${isPublic ? 'bg-warning-muted text-warning' : 'bg-info-muted text-info'}`}>
                       {isPublic ? <Globe className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
                     </div>
                     <div>
@@ -715,7 +715,7 @@ function CollectorsView({ surveyId }: { surveyId: number }) {
                       >
                         {copiedId === collector.id ? (
                           <>
-                            <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                            <Check className="w-3.5 h-3.5 mr-1.5 text-accent" />
                             Copied!
                           </>
                         ) : (
@@ -746,12 +746,12 @@ function CollectorsView({ surveyId }: { surveyId: number }) {
                   >
                     {isActive ? (
                       <>
-                        <Lock className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+                        <Lock className="w-3.5 h-3.5 mr-1.5 text-warning" />
                         Close Channel
                       </>
                     ) : (
                       <>
-                        <Unlock className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                        <Unlock className="w-3.5 h-3.5 mr-1.5 text-accent" />
                         Reopen Channel
                       </>
                     )}
@@ -760,7 +760,7 @@ function CollectorsView({ surveyId }: { surveyId: number }) {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                      className="text-danger hover:text-danger hover:bg-danger-muted"
                       onClick={() => handleDelete(collector.id)}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -966,9 +966,9 @@ function SurveyDetail() {
   }
 
   const TYPE_BADGE: Record<string, string> = {
-    single_select: 'bg-emerald-500/15 text-emerald-400',
-    multi_select: 'bg-blue-500/15 text-blue-400',
-    free_text: 'bg-purple-500/15 text-purple-400',
+    single_select: 'bg-accent-muted text-accent',
+    multi_select: 'bg-info-muted text-info',
+    free_text: 'bg-warning-muted text-warning',
   }
 
   return (

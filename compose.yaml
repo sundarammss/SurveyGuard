@@ -36,6 +36,7 @@ services:
         condition: service_started
     volumes:
       - fraud-models:/app/app/models_dir
+      - analytics-data:/app/data/analytics
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/', timeout=5)"]
       interval: 15s
@@ -68,6 +69,7 @@ services:
         condition: service_started
     volumes:
       - fraud-models:/app/app/models_dir
+      - analytics-data:/app/data/analytics
     restart: unless-stopped
 
   mysql:
@@ -110,5 +112,6 @@ services:
 
 volumes:
   fraud-models:
+  analytics-data:
   mysql-data:
   redis-data:

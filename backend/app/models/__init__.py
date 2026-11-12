@@ -7,6 +7,7 @@ from sqlalchemy.orm import relationship
 from app.database import Base
 
 from app.models.dataset import UploadedDataset, UploadedDatasetRow, DatasetColumnMapping
+from app.models.analytics import AnalyticsOutbox
 
 
 class SurveyCollector(Base):

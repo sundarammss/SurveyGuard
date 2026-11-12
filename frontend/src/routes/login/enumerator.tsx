@@ -68,13 +68,14 @@ function EnumeratorLogin() {
         </Link>
       </div>
 
-      <Card className="p-6 sm:p-8 border-emerald-500/20 shadow-lg shadow-emerald-950/10">
+      <Card className="p-6 sm:p-8">
         <div className="flex items-center space-x-3 mb-6 pb-4 border-b border-border">
-          <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center border border-emerald-500/30 text-emerald-400">
+          <div className="w-11 h-11 bg-accent-muted rounded-[8px] flex items-center justify-center border border-accent/25 text-accent">
             <UserSquare2 className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-text-primary">Enumerator Portal</h2>
+            <p className="kicker">SG·03 — Field app</p>
+            <h2 className="font-display text-2xl font-semibold text-[var(--color-text-primary)] tracking-tight">Enumerator sign-in</h2>
             <p className="text-xs text-text-secondary">Field agent data collection login</p>
           </div>
         </div>
@@ -126,14 +127,14 @@ function EnumeratorLogin() {
           <form.Subscribe
             selector={(state) => [state.canSubmit, state.isSubmitting]}
             children={([canSubmit, isSubmitting]) => (
-              <Button type="submit" className="w-full mt-4 bg-emerald-600 hover:bg-emerald-500 text-white" loading={isSubmitting || isPending} disabled={!canSubmit}>
+              <Button type="submit" className="w-full mt-4" loading={isSubmitting || isPending} disabled={!canSubmit}>
                 Log in as Enumerator
               </Button>
             )}
           />
           
           <div className="mt-6 text-center text-xs text-text-muted bg-bg-primary p-2.5 rounded-lg border border-border">
-            Use <span className="font-mono text-emerald-400 font-semibold">priya@surveyguard.org</span> / <span className="font-mono text-emerald-400 font-semibold">pass123</span>
+            Use <span className="font-mono text-accent font-semibold">priya@surveyguard.org</span> / <span className="font-mono text-accent font-semibold">pass123</span>
           </div>
         </form>
       </Card>

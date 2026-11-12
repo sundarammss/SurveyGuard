@@ -33,7 +33,7 @@ export function BranchEdge({
   const edgeData = data as BranchEdgeData | undefined
   const isSelected = selected
 
-  const strokeColor = isSelected ? '#34d399' : 'var(--color-accent)'
+  const strokeColor = isSelected ? 'var(--color-accent-hover)' : 'var(--color-accent)'
   const strokeWidth = isSelected ? 3 : 2
 
   return (
@@ -71,8 +71,8 @@ export function BranchEdge({
               flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all duration-150
               shadow-md
               ${isSelected
-                ? 'bg-emerald-500 text-white border border-emerald-400'
-                : 'bg-[var(--color-bg-secondary)] text-[var(--color-accent)] border border-[var(--color-accent)]/40 group-hover:border-[var(--color-accent)]'
+                ? 'bg-accent text-[#f4f1e6] border border-accent-hover'
+                : 'bg-bg-secondary text-accent border border-accent/40 group-hover:border-accent'
               }
             `}
           >
@@ -83,7 +83,7 @@ export function BranchEdge({
                 rounded-full p-0.5 transition-all duration-100
                 ${isSelected
                   ? 'opacity-100 hover:bg-white/20'
-                  : 'opacity-0 group-hover:opacity-100 hover:bg-red-500/20 hover:text-red-400'
+                  : 'opacity-0 group-hover:opacity-100 hover:bg-danger-muted hover:text-danger'
                 }
               `}
               onClick={(e) => {

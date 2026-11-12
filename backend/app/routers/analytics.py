@@ -1,12 +1,13 @@
-from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User, Survey, Response, Answer, Question, FraudScore, AnonymizedRecord
+from app.models import User, Survey, Response, Question, FraudScore, AnonymizedRecord, AnalyticsOutbox
 from app.schemas import DashboardStats
-from app.auth import get_current_user, require_role
+from app.auth import require_role
+from app.services.analytics import queries as pq_queries
+from app.services.analytics.queries import AnalyticsDataUnavailable
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
@@ -36,60 +37,207 @@ def dashboard(db: Session = Depends(get_db), admin: User = Depends(require_role(
     )
 
 
-@router.get("/responses-over-time")
-def responses_over_time(
-    survey_id: Optional[int] = Query(None),
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_role("admin")),
-):
-    """Time series of response counts per date."""
-    query = db.query(
-        func.date(Response.submitted_at).label("date"),
-        func.count(Response.id).label("count"),
+# ---------------------------------------------------------------------------
+# Parquet/DuckDB analytical endpoints (aggregates only, admin-only)
+# ---------------------------------------------------------------------------
+
+PARQUET_PREFIX = "/parquet"
+
+
+def _question_text(db: Session, survey_id: int, question_id: int) -> str:
+    q = (
+        db.query(Question)
+        .filter(Question.id == question_id, Question.survey_id == survey_id)
+        .first()
     )
-    if survey_id:
-        query = query.filter(Response.survey_id == survey_id)
-    rows = query.group_by(func.date(Response.submitted_at)).order_by(func.date(Response.submitted_at)).all()
-    return [{"date": str(row.date), "count": row.count} for row in rows]
+    return q.text if q else ""
 
 
-@router.get("/answer-distribution")
-def answer_distribution(
-    survey_id: int = Query(...),
-    question_id: int = Query(...),
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_role("admin")),
-):
-    """Distribution of answer values for a question."""
+def _require_survey(db: Session, survey_id: int) -> None:
+    """Exposure boundary: never serve analytics for a deleted survey."""
+    if not db.query(Survey.id).filter(Survey.id == survey_id).first():
+        raise HTTPException(status_code=404, detail="Survey not found")
+
+
+def _outbox_status(db: Session, survey_id: int) -> dict:
     rows = (
-        db.query(Answer.value, func.count(Answer.id).label("count"))
-        .join(Response, Answer.response_id == Response.id)
-        .filter(Response.survey_id == survey_id, Answer.question_id == question_id)
-        .group_by(Answer.value)
+        db.query(AnalyticsOutbox.status, func.count(AnalyticsOutbox.id))
+        .filter(AnalyticsOutbox.survey_id == survey_id)
+        .group_by(AnalyticsOutbox.status)
         .all()
     )
-    return [{"value": row.value, "count": row.count} for row in rows]
+    return {status: count for status, count in rows}
 
 
-@router.get("/fraud-distribution")
-def fraud_distribution(
-    survey_id: Optional[int] = Query(None),
+@router.post(f"{PARQUET_PREFIX}/export")
+def parquet_export(
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
-    """Per-enumerator fraud score distribution."""
-    query = (
-        db.query(User.name, FraudScore.score)
-        .join(Response, FraudScore.response_id == Response.id)
-        .join(User, Response.enumerator_id == User.id)
+    """Run one bounded outbox-export batch now (no Celery round-trip needed).
+
+    Also usable as an admin fallback when Redis/Celery workers are down:
+    rows stay pending and are processed here synchronously.
+    """
+    from app.services.analytics.service import process_pending_outbox
+
+    try:
+        summary = process_pending_outbox(db=None)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Export failed: {exc}")
+    return summary
+
+
+@router.get(f"{PARQUET_PREFIX}/status/{{survey_id}}")
+def parquet_status(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Export ingestion status for a survey + data availability."""
+    _require_survey(db, survey_id)
+    status_counts = _outbox_status(db, survey_id)
+    has_data = pq_queries.has_published_data(survey_id)
+    return {
+        "survey_id": survey_id,
+        "outbox": status_counts,
+        "analytics_available": bool(has_data),
+        "available_surveys": pq_queries.survey_ids_with_data(),
+    }
+
+
+@router.get(f"{PARQUET_PREFIX}/summary/{{survey_id}}")
+def parquet_summary(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Submission counts and answer-row totals from the published data."""
+    _require_survey(db, survey_id)
+    try:
+        return pq_queries.submission_summary(survey_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(f"{PARQUET_PREFIX}/answer-distribution/{{survey_id}}/{{question_id}}")
+def parquet_answer_distribution(
+    survey_id: int,
+    question_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Response counts grouped by answer category for one question."""
+    _require_survey(db, survey_id)
+    try:
+        result = pq_queries.answer_distribution(survey_id, question_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    result["question_text"] = _question_text(db, survey_id, question_id)
+    return result
+
+
+@router.get(f"{PARQUET_PREFIX}/numeric-summary/{{survey_id}}/{{question_id}}")
+def parquet_numeric_summary(
+    survey_id: int,
+    question_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Numerical summaries (mean/percentiles/…) for a numeric question."""
+    _require_survey(db, survey_id)
+    try:
+        result = pq_queries.numeric_summary(survey_id, question_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    result["question_text"] = _question_text(db, survey_id, question_id)
+    return result
+
+
+@router.get(f"{PARQUET_PREFIX}/trend/{{survey_id}}")
+def parquet_trend(
+    survey_id: int,
+    days: int = Query(30, ge=1, le=pq_queries.MAX_TREND_POINTS),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Per-day submission-count trend from the published data."""
+    _require_survey(db, survey_id)
+    try:
+        return pq_queries.response_trend(survey_id, limit_days=days)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(f"{PARQUET_PREFIX}/missing/{{survey_id}}")
+def parquet_missing(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Non-response analysis: respondents who did not answer each question.
+
+    Note: counts branch-skipped questions as missing (documented policy).
+    """
+    _require_survey(db, survey_id)
+    try:
+        result = pq_queries.missing_response_analysis(survey_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    total = result.get("total_responses", 0)
+    for q in result["questions"]:
+        q["missing_responses"] = max(0, total - q["answered_responses"])
+        q["question_text"] = _question_text(db, survey_id, q["question_id"])
+    return result
+
+
+@router.get(f"{PARQUET_PREFIX}/completion/{{survey_id}}")
+def parquet_completion(
+    survey_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Submission-level completion stats (fully completed / partial / none)."""
+    _require_survey(db, survey_id)
+    try:
+        return pq_queries.completion_overview(survey_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get(f"{PARQUET_PREFIX}/cross-tab/{{survey_id}}")
+def parquet_cross_tab(
+    survey_id: int,
+    row_question_id: int = Query(...),
+    col_question_id: int = Query(...),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    """Cross-tabulation of two categorical questions for one survey.
+
+    Multi-select questions are exploded per ticked option; numeric, date and
+    free-text answers are excluded from both axes.
+    """
+    if row_question_id == col_question_id:
+        raise HTTPException(status_code=400, detail="Choose two different questions")
+    _require_survey(db, survey_id)
+    found = (
+        db.query(Question.id)
+        .filter(
+            Question.id.in_({row_question_id, col_question_id}),
+            Question.survey_id == survey_id,
+        )
+        .all()
     )
-    if survey_id:
-        query = query.filter(Response.survey_id == survey_id)
-    rows = query.all()
-    distribution: dict[str, list[float]] = {}
-    for name, score in rows:
-        distribution.setdefault(name, []).append(score)
-    return [
-        {"enumerator_name": name, "scores": scores}
-        for name, scores in distribution.items()
-    ]
+    if len(found) != 2:
+        raise HTTPException(
+            status_code=404,
+            detail="One or both questions do not belong to this survey",
+        )
+    try:
+        result = pq_queries.cross_tabulation(survey_id, row_question_id, col_question_id)
+    except AnalyticsDataUnavailable as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    result["row_question_text"] = _question_text(db, survey_id, row_question_id)
+    result["col_question_text"] = _question_text(db, survey_id, col_question_id)
+    return result

@@ -63,7 +63,7 @@ frontend/
         admin/fraud/
           index.tsx                       # Fraud scores list
           $scoreId.tsx                    # Score detail view
-        admin/analytics/index.tsx         # Analytics dashboard
+        admin/analytics/parquet.tsx       # Survey Analytics workspace (tabs: Overview/Questions/Cross-tab/Data quality/Pipeline) over DuckDB/Parquet
         admin/datasets/
           index.tsx                       # External datasets management
           $datasetId/synthetic-demo.tsx   # DP demo page
@@ -151,7 +151,7 @@ backend/
       ai.py                 # POST generate-questions, suggest-branch-logic
       fraud.py              # POST trigger scoring, GET scores, PATCH status
       anonymization.py      # Legacy sync + new Celery async pipeline endpoints
-      analytics.py          # GET dashboard stats, trends, distributions
+      analytics.py          # GET dashboard stats + DuckDB/Parquet aggregates
       datasets.py           # Upload, map, purge, DP demo
     services/
       ai_service.py                   # LiteLLM integration for question/branch generation
@@ -389,15 +389,15 @@ FastAPI routers receive `db: Session = Depends(get_db())` which yields a session
 8. Admin reviews scores in fraud dashboard -> can PATCH status: `reviewed`, `confirmed_fraud`, `dismissed`
 
 ### Reports are Generated (Analytics)
-1. Admin visits `/admin/analytics`
+1. Admin visits `/admin/analytics/parquet`
 2. Frontend calls:
-   - `GET /api/analytics/dashboard` -- aggregate stats (survey count, response count, pending fraud, latest run)
-   - `GET /api/analytics/responses-over-time?survey_id=` -- daily/weekly response counts
-   - `GET /api/analytics/answer-distribution?survey_id=&question_id=` -- per-question frequency
-   - `GET /api/analytics/fraud-distribution?survey_id=` -- suspicion score histogram by enumerator
-3. Backend runs SQL aggregate queries over `responses`, `answers`, `fraud_scores` tables
-4. Returns JSON -> Recharts renders bar/line/distribution charts
-5. User can export chart as PNG via `html-to-image`
+   - `GET /api/analytics/dashboard` -- aggregate stats for `/admin` (survey count, response count, pending fraud, latest run)
+   - `GET /api/analytics/parquet/summary|trend|missing/{survey_id}` -- DuckDB aggregates over published Parquet
+   - `GET /api/analytics/parquet/answer-distribution|numeric-summary/{survey_id}/{question_id}` -- per-question breakdowns
+   - `GET /api/analytics/parquet/completion/{survey_id}` -- submission-level completion stats + answer-depth buckets
+   - `GET /api/analytics/parquet/cross-tab/{survey_id}?row_question_id=&col_question_id=` -- categorical cross-tabulation (option-level for multi-select)
+3. Backend queries DuckDB over the atomically published Parquet generations (`submitted_at`, typed values, PII-redacted text)
+4. Returns JSON -> Recharts renders bar/line/donut charts; tables export as CSV; charts export as PNG via `html-to-image`
 
 ---
 

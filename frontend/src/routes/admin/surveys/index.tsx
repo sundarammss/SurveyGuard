@@ -17,7 +17,7 @@ function SurveyList() {
 
   return (
     <>
-      <Header title="Surveys">
+      <Header kicker="Instruments" title="Surveys">
         <Link to="/admin/surveys/new">
           <Button size="sm">
             <Plus className="w-4 h-4 mr-2" />

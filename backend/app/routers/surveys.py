@@ -10,6 +10,7 @@ from app.schemas import (
     BranchRuleCreate, BranchRuleResponse,
 )
 from app.auth import get_current_user, require_role
+from app.services.analytics.service import enqueue_export, mark_survey_pending
 
 router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
 
@@ -104,8 +105,11 @@ def add_question(
         ai_generated=body.ai_generated or False,
     )
     db.add(question)
+    flagged = mark_survey_pending(db, survey_id)
     db.commit()
     db.refresh(question)
+    if flagged:
+        enqueue_export()
     return question
 
 
@@ -128,8 +132,13 @@ def update_question(
     question.options_json = body.options_json
     question.order = body.order
     question.ai_generated = body.ai_generated or False
+    # Questionnaire changed: re-flag processed analytics outbox rows so the
+    # next export re-materializes under a new question_set_hash.
+    flagged = mark_survey_pending(db, survey_id)
     db.commit()
     db.refresh(question)
+    if flagged:
+        enqueue_export()
     return question
 
 
@@ -158,7 +167,11 @@ def delete_question(
     db.query(Answer).filter(Answer.question_id == question_id).delete(synchronize_session=False)
 
     db.delete(question)
+    # Questionnaire changed (its answers just disappeared) — re-export.
+    flagged = mark_survey_pending(db, survey_id)
     db.commit()
+    if flagged:
+        enqueue_export()
 
 
 @router.post("/{survey_id}/branch-rules", response_model=list[BranchRuleResponse])

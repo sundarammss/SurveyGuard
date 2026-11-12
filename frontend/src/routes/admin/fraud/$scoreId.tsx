@@ -27,10 +27,14 @@ function FraudDetail() {
 
   if (!scoreDetail) return <div>Score not found</div>
 
-  let features = {}
-  try {
-    features = scoreDetail.features_json ? JSON.parse(scoreDetail.features_json) : {}
-  } catch (e) {}
+  const features = (() => {
+    try {
+      return scoreDetail.features_json ? JSON.parse(scoreDetail.features_json) : {}
+    } catch {
+      // features_json may be absent or malformed — render without it
+      return {}
+    }
+  })()
 
   const handleUpdate = (status: string) => {
     updateStatus(status, {
@@ -40,7 +44,7 @@ function FraudDetail() {
 
   return (
     <>
-      <Header title="Review Flagged Response">
+      <Header kicker="Integrity / Case file" title="Review Flagged Response">
         <Link to="/admin/fraud">
           <Button variant="ghost" size="sm">
             <ChevronLeft className="w-4 h-4 mr-2" />
@@ -113,7 +117,7 @@ function FraudDetail() {
                   Mark as Reviewed
                 </Button>
                 <Button 
-                  className="w-full bg-[var(--color-danger)] text-white hover:bg-red-600" 
+                  className="w-full bg-danger text-white hover:bg-[#b9453c]" 
                   onClick={() => handleUpdate('confirmed_fraud')}
                   loading={isPending}
                 >

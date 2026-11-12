@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     # Presidio containers (called over HTTP — containers started separately)
     PRESIDIO_ANALYZER_URL: str = "http://localhost:5002"
     PRESIDIO_ANONYMIZER_URL: str = "http://localhost:5001"
+    # Root directory for published Parquet analytics files (DuckDB reads these)
+    ANALYTICS_DATA_DIR: str = "data/analytics"
+    # Celery-backed analytics export: rows claimed per task run / before
+    # a stale 'processing' row is reclaimed after a worker crash.
+    ANALYTICS_EXPORT_BATCH_SIZE: int = 2000
+    ANALYTICS_EXPORT_MAX_ATTEMPTS: int = 5
+    ANALYTICS_EXPORT_STALE_MINUTES: int = 10
 
     model_config = {"env_file": ".env", "populate_by_name": True}
 

@@ -129,10 +129,10 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
       exit={{ opacity: 0, y: 8, scale: 0.95 }}
       transition={{ type: 'spring', stiffness: 380, damping: 30 }}
       role="alert"
-      className={`relative overflow-hidden flex items-start gap-3 rounded-xl border bg-bg-secondary p-4 shadow-2xl shadow-black/40 ${config.borderClass}`}
+      className={`relative overflow-hidden flex items-start gap-3 rounded-[10px] border bg-bg-secondary p-4 shadow-[0_18px_40px_-12px_rgba(36,42,33,0.4)] ${config.borderClass}`}
     >
       {/* Accent bar */}
-      <div className={`absolute left-0 inset-y-0 w-1 ${config.barClass}`} />
+      <div className={`absolute left-0 inset-y-0 w-[3px] ${config.barClass}`} />
 
       <Icon className={`w-5 h-5 flex-shrink-0 mt-0.5 ${config.iconClass}`} />
 

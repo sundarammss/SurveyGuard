@@ -10,7 +10,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ className, label, error, id, ...props }, ref) => (
     <div className="space-y-1.5">
       {label && (
-        <label htmlFor={id} className="block text-sm font-medium text-text-secondary">
+        <label htmlFor={id} className="kicker block">
           {label}
         </label>
       )}
@@ -18,11 +18,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         ref={ref}
         id={id}
         className={twMerge(
-          'w-full rounded-lg border bg-bg-tertiary px-3.5 py-2.5 text-sm text-text-primary',
-          'placeholder:text-text-muted',
-          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
-          'transition-all duration-200',
-          error ? 'border-danger' : 'border-border',
+          'w-full rounded-[8px] border bg-bg-secondary px-3.5 py-2.5 text-sm text-text-primary',
+          'placeholder:text-text-muted shadow-[inset_0_1px_2px_rgba(36,42,33,0.06)]',
+          'focus:outline-none focus:ring-2 focus:ring-accent/25 focus:border-accent',
+          'transition-shadow transition-colors duration-150',
+          error ? 'border-danger' : 'border-border-light',
           className
         )}
         {...props}

@@ -65,11 +65,11 @@ function UnifiedAnonymizationPage() {
 
   return (
     <>
-      <Header title="Anonymization Hub" />
+      <Header kicker="Privacy" title="Anonymization Hub" />
 
       <PageContainer>
         {/* Banner Info */}
-        <Card className="mb-6 border-l-4 border-l-[var(--color-accent)] bg-gradient-to-r from-[var(--color-bg-secondary)] to-[var(--color-bg-tertiary)]">
+        <Card className="mb-6 border-l-4 border-l-[var(--color-accent)] bg-[var(--color-bg-tertiary)]/50">
           <div className="flex items-start space-x-3">
             <ShieldCheck className="w-6 h-6 text-[var(--color-accent)] mt-1 shrink-0" />
             <div>
@@ -664,7 +664,7 @@ function ExternalDatasetsTab() {
                       {col}
                     </span>
                     <span className="text-xs text-[var(--color-text-muted)] truncate block">
-                      Sample: <code className="text-emerald-400 font-mono">{String(sampleVal)}</code>
+                      Sample: <code className="text-accent font-mono">{String(sampleVal)}</code>
                     </span>
                   </div>
 
@@ -733,7 +733,7 @@ function ExternalDatasetsTab() {
       {/* Purge Modal */}
       <Modal open={!!purgeTarget} onClose={() => setPurgeTarget(null)} title="Purge Raw Dataset Rows">
         <div className="space-y-4">
-          <div className="flex items-center space-x-3 text-amber-400">
+          <div className="flex items-center space-x-3 text-warning">
             <AlertTriangle className="w-6 h-6 shrink-0" />
             <p className="text-sm font-medium">
               Are you sure you want to purge raw data for '{purgeTarget?.filename}'?

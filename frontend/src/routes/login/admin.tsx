@@ -68,13 +68,14 @@ function AdminLogin() {
         </Link>
       </div>
 
-      <Card className="p-6 sm:p-8 border-rose-500/20 shadow-lg shadow-rose-950/10">
+      <Card className="p-6 sm:p-8">
         <div className="flex items-center space-x-3 mb-6 pb-4 border-b border-[var(--color-border)]">
-          <div className="w-10 h-10 bg-rose-500/10 rounded-xl flex items-center justify-center border border-rose-500/30 text-rose-400">
+          <div className="w-11 h-11 bg-accent-muted rounded-[8px] flex items-center justify-center border border-accent/25 text-accent">
             <Shield className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-[var(--color-text-primary)]">Admin Authentication</h2>
+            <p className="kicker">SG·01 — Console</p>
+            <h2 className="font-display text-2xl font-semibold text-[var(--color-text-primary)] tracking-tight">Admin Authentication</h2>
             <p className="text-xs text-[var(--color-text-secondary)]">Secure system-wide telemetry access</p>
           </div>
         </div>
@@ -126,14 +127,14 @@ function AdminLogin() {
           <form.Subscribe
             selector={(state) => [state.canSubmit, state.isSubmitting]}
             children={([canSubmit, isSubmitting]) => (
-              <Button type="submit" className="w-full mt-4 bg-rose-600 hover:bg-rose-500 text-white" loading={isSubmitting || isPending} disabled={!canSubmit}>
+              <Button type="submit" className="w-full mt-4" loading={isSubmitting || isPending} disabled={!canSubmit}>
                 Log in as Administrator
               </Button>
             )}
           />
           
-          <div className="mt-6 text-center text-xs text-[var(--color-text-muted)] bg-[var(--color-bg-primary)] p-2.5 rounded-lg border border-[var(--color-border)]">
-            Use <span className="font-mono text-rose-400 font-semibold">admin@surveyguard.org</span> / <span className="font-mono text-rose-400 font-semibold">admin123</span>
+          <div className="mt-6 text-center text-[11px] text-[var(--color-text-muted)] bg-[var(--color-bg-tertiary)]/60 p-2.5 rounded-[8px] border border-[var(--color-border)]">
+            Use <span className="font-mono text-accent font-semibold">admin@surveyguard.org</span> / <span className="font-mono text-accent font-semibold">admin123</span>
           </div>
         </form>
       </Card>

@@ -20,6 +20,7 @@ celery_app = Celery(
     include=[
         "app.services.anonymization.tasks",
         "app.services.fraud_detection.tasks",
+        "app.services.analytics.tasks",
     ],
 )
 
@@ -27,6 +28,7 @@ celery_app.conf.update(
     imports=[
         "app.services.anonymization.tasks",
         "app.services.fraud_detection.tasks",
+        "app.services.analytics.tasks",
     ],
     # Reliability settings
     task_acks_late=True,

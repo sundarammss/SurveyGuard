@@ -1,27 +1,60 @@
 @import 'tailwindcss';
 
+/* =============================================================================
+   SurveyGuard — "Field Ledger" design system
+   Warm paper surfaces, warm-ink text, one deep institutional green accent,
+   hairline rules instead of glow/blur, Fraunces serif for display type,
+   JetBrains Mono for data numerals, Inter for body copy.
+   ============================================================================= */
+
 @theme {
-  --color-bg-primary: #0f1117;
-  --color-bg-secondary: #1a1d27;
-  --color-bg-tertiary: #242838;
-  --color-bg-hover: #2a2f3f;
-  --color-border: #2e3348;
-  --color-border-light: #3a3f55;
-  --color-text-primary: #e8eaed;
-  --color-text-secondary: #9ca3af;
-  --color-text-muted: #6b7280;
-  --color-accent: #10b981;
-  --color-accent-hover: #34d399;
-  --color-accent-muted: rgba(16, 185, 129, 0.15);
-  --color-warning: #f59e0b;
-  --color-warning-muted: rgba(245, 158, 11, 0.15);
-  --color-danger: #ef4444;
-  --color-danger-muted: rgba(239, 68, 68, 0.15);
-  --color-info: #3b82f6;
-  --color-info-muted: rgba(59, 130, 246, 0.15);
+  /* Surfaces — warm paper scale */
+  --color-bg-primary: #f4f1e6;    /* canvas (subtle ledger dot grid applied below) */
+  --color-bg-secondary: #fcfaf0;  /* card paper */
+  --color-bg-tertiary: #e9e6d8;   /* sunken wells / inset areas */
+  --color-bg-hover: #eeece0;      /* row/button hover */
+
+  /* Hairlines */
+  --color-border: #d9d5c4;        /* default hairline */
+  --color-border-light: #c3bfae;  /* stronger hairline */
+
+  /* Ink */
+  --color-text-primary: #242a21;  /* warm ink */
+  --color-text-secondary: #55524a;
+  --color-text-muted: #8a867a;
+
+  /* Accent — deep institutional green */
+  --color-accent: #14532d;
+  --color-accent-hover: #1d6a3c;
+  --color-accent-muted: rgba(20, 83, 45, 0.1);
+
+  /* Semantic — ochre / brick / petrol, tuned for paper */
+  --color-warning: #a85508;
+  --color-warning-muted: rgba(168, 85, 8, 0.1);
+  --color-danger: #a8362e;
+  --color-danger-muted: rgba(168, 54, 46, 0.1);
+  --color-info: #155e75;
+  --color-info-muted: rgba(21, 94, 117, 0.1);
+
+  /* Ink sidebar ("the ledger cover") */
+  --color-sidebar: #1d2721;
+  --color-sidebar-raised: #232e26;
+  --color-sidebar-border: #2c3830;
+  --color-sidebar-text: #a9a693;
+  --color-sidebar-text-strong: #ece8d8;
+  --color-sidebar-icon: #8b8878;
+  --color-brass: #c8a668;        /* brass detail used on the ink panel only */
+  --color-brass-muted: rgba(200, 166, 104, 0.14);
+
+  /* Typography */
   --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
+
+/* -----------------------------------------------------------------------------
+   Base
+   ----------------------------------------------------------------------------- */
 
 html {
   scroll-behavior: smooth;
@@ -33,20 +66,42 @@ body {
   @apply bg-bg-primary text-text-primary font-sans antialiased;
   overflow-x: hidden;
   max-width: 100vw;
+  /* faint ledger dot grid — graph-paper, not neon */
+  background-image: radial-gradient(circle, rgba(36, 42, 33, 0.055) 1px, transparent 1.2px);
+  background-size: 22px 22px;
 }
 
 ::selection {
-  @apply bg-accent/30 text-text-primary;
+  background: rgba(20, 83, 45, 0.22);
+  color: var(--color-text-primary);
 }
 
 *:focus-visible {
   @apply outline-2 outline-offset-2 outline-accent;
 }
 
-/* Custom scrollbar */
+/* Numerals line up in tables/KPIs for that printed-report feel */
+.font-mono,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kicker — uppercase micro label used above headings */
+.kicker {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+/* -----------------------------------------------------------------------------
+   Chrome (scrollbars)
+   ----------------------------------------------------------------------------- */
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -61,7 +116,10 @@ body {
   @apply bg-text-muted;
 }
 
-/* React Flow overrides for dark theme */
+/* -----------------------------------------------------------------------------
+   React Flow overrides (paper-friendly)
+   ----------------------------------------------------------------------------- */
+
 .react-flow__background {
   background-color: var(--color-bg-primary) !important;
 }

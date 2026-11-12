@@ -23,13 +23,13 @@ import { Route as AdminSurveysIndexRouteImport } from './routes/admin/surveys/in
 import { Route as AdminFraudIndexRouteImport } from './routes/admin/fraud/index'
 import { Route as AdminDatasetsIndexRouteImport } from './routes/admin/datasets/index'
 import { Route as AdminAnonymizationIndexRouteImport } from './routes/admin/anonymization/index'
-import { Route as AdminAnalyticsIndexRouteImport } from './routes/admin/analytics/index'
 import { Route as PublicSurveyPublicTokenRouteImport } from './routes/public/survey/$publicToken'
 import { Route as EnumeratorSurveysSurveyIdRouteImport } from './routes/enumerator/surveys/$surveyId'
 import { Route as AdminSurveysNewRouteImport } from './routes/admin/surveys/new'
 import { Route as AdminSurveysSurveyIdRouteImport } from './routes/admin/surveys/$surveyId'
 import { Route as AdminFraudScoreIdRouteImport } from './routes/admin/fraud/$scoreId'
 import { Route as AdminAnonymizationSurveyIdRouteImport } from './routes/admin/anonymization/$surveyId'
+import { Route as AdminAnalyticsParquetRouteImport } from './routes/admin/analytics/parquet'
 import { Route as AdminDatasetsDatasetIdSyntheticDemoRouteImport } from './routes/admin/datasets/$datasetId/synthetic-demo'
 
 const LoginRoute = LoginRouteImport.update({
@@ -102,11 +102,6 @@ const AdminAnonymizationIndexRoute = AdminAnonymizationIndexRouteImport.update({
   path: '/anonymization/',
   getParentRoute: () => AdminRoute,
 } as any)
-const AdminAnalyticsIndexRoute = AdminAnalyticsIndexRouteImport.update({
-  id: '/analytics/',
-  path: '/analytics/',
-  getParentRoute: () => AdminRoute,
-} as any)
 const PublicSurveyPublicTokenRoute = PublicSurveyPublicTokenRouteImport.update({
   id: '/public/survey/$publicToken',
   path: '/public/survey/$publicToken',
@@ -139,6 +134,11 @@ const AdminAnonymizationSurveyIdRoute =
     path: '/anonymization/$surveyId',
     getParentRoute: () => AdminRoute,
   } as any)
+const AdminAnalyticsParquetRoute = AdminAnalyticsParquetRouteImport.update({
+  id: '/analytics/parquet',
+  path: '/analytics/parquet',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminDatasetsDatasetIdSyntheticDemoRoute =
   AdminDatasetsDatasetIdSyntheticDemoRouteImport.update({
     id: '/datasets/$datasetId/synthetic-demo',
@@ -157,13 +157,13 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AdminIndexRoute
   '/enumerator/': typeof EnumeratorIndexRoute
   '/login/': typeof LoginIndexRoute
+  '/admin/analytics/parquet': typeof AdminAnalyticsParquetRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
-  '/admin/analytics/': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
@@ -178,13 +178,13 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminIndexRoute
   '/enumerator': typeof EnumeratorIndexRoute
   '/login': typeof LoginIndexRoute
+  '/admin/analytics/parquet': typeof AdminAnalyticsParquetRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
-  '/admin/analytics': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization': typeof AdminAnonymizationIndexRoute
   '/admin/datasets': typeof AdminDatasetsIndexRoute
   '/admin/fraud': typeof AdminFraudIndexRoute
@@ -203,13 +203,13 @@ export interface FileRoutesById {
   '/admin/': typeof AdminIndexRoute
   '/enumerator/': typeof EnumeratorIndexRoute
   '/login/': typeof LoginIndexRoute
+  '/admin/analytics/parquet': typeof AdminAnalyticsParquetRoute
   '/admin/anonymization/$surveyId': typeof AdminAnonymizationSurveyIdRoute
   '/admin/fraud/$scoreId': typeof AdminFraudScoreIdRoute
   '/admin/surveys/$surveyId': typeof AdminSurveysSurveyIdRoute
   '/admin/surveys/new': typeof AdminSurveysNewRoute
   '/enumerator/surveys/$surveyId': typeof EnumeratorSurveysSurveyIdRoute
   '/public/survey/$publicToken': typeof PublicSurveyPublicTokenRoute
-  '/admin/analytics/': typeof AdminAnalyticsIndexRoute
   '/admin/anonymization/': typeof AdminAnonymizationIndexRoute
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
@@ -229,13 +229,13 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/enumerator/'
     | '/login/'
+    | '/admin/analytics/parquet'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/public/survey/$publicToken'
-    | '/admin/analytics/'
     | '/admin/anonymization/'
     | '/admin/datasets/'
     | '/admin/fraud/'
@@ -250,13 +250,13 @@ export interface FileRouteTypes {
     | '/admin'
     | '/enumerator'
     | '/login'
+    | '/admin/analytics/parquet'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/public/survey/$publicToken'
-    | '/admin/analytics'
     | '/admin/anonymization'
     | '/admin/datasets'
     | '/admin/fraud'
@@ -274,13 +274,13 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/enumerator/'
     | '/login/'
+    | '/admin/analytics/parquet'
     | '/admin/anonymization/$surveyId'
     | '/admin/fraud/$scoreId'
     | '/admin/surveys/$surveyId'
     | '/admin/surveys/new'
     | '/enumerator/surveys/$surveyId'
     | '/public/survey/$publicToken'
-    | '/admin/analytics/'
     | '/admin/anonymization/'
     | '/admin/datasets/'
     | '/admin/fraud/'
@@ -396,13 +396,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAnonymizationIndexRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/admin/analytics/': {
-      id: '/admin/analytics/'
-      path: '/analytics'
-      fullPath: '/admin/analytics/'
-      preLoaderRoute: typeof AdminAnalyticsIndexRouteImport
-      parentRoute: typeof AdminRoute
-    }
     '/public/survey/$publicToken': {
       id: '/public/survey/$publicToken'
       path: '/public/survey/$publicToken'
@@ -445,6 +438,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAnonymizationSurveyIdRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/analytics/parquet': {
+      id: '/admin/analytics/parquet'
+      path: '/analytics/parquet'
+      fullPath: '/admin/analytics/parquet'
+      preLoaderRoute: typeof AdminAnalyticsParquetRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/datasets/$datasetId/synthetic-demo': {
       id: '/admin/datasets/$datasetId/synthetic-demo'
       path: '/datasets/$datasetId/synthetic-demo'
@@ -457,11 +457,11 @@ declare module '@tanstack/react-router' {
 
 interface AdminRouteChildren {
   AdminIndexRoute: typeof AdminIndexRoute
+  AdminAnalyticsParquetRoute: typeof AdminAnalyticsParquetRoute
   AdminAnonymizationSurveyIdRoute: typeof AdminAnonymizationSurveyIdRoute
   AdminFraudScoreIdRoute: typeof AdminFraudScoreIdRoute
   AdminSurveysSurveyIdRoute: typeof AdminSurveysSurveyIdRoute
   AdminSurveysNewRoute: typeof AdminSurveysNewRoute
-  AdminAnalyticsIndexRoute: typeof AdminAnalyticsIndexRoute
   AdminAnonymizationIndexRoute: typeof AdminAnonymizationIndexRoute
   AdminDatasetsIndexRoute: typeof AdminDatasetsIndexRoute
   AdminFraudIndexRoute: typeof AdminFraudIndexRoute
@@ -471,11 +471,11 @@ interface AdminRouteChildren {
 
 const AdminRouteChildren: AdminRouteChildren = {
   AdminIndexRoute: AdminIndexRoute,
+  AdminAnalyticsParquetRoute: AdminAnalyticsParquetRoute,
   AdminAnonymizationSurveyIdRoute: AdminAnonymizationSurveyIdRoute,
   AdminFraudScoreIdRoute: AdminFraudScoreIdRoute,
   AdminSurveysSurveyIdRoute: AdminSurveysSurveyIdRoute,
   AdminSurveysNewRoute: AdminSurveysNewRoute,
-  AdminAnalyticsIndexRoute: AdminAnalyticsIndexRoute,
   AdminAnonymizationIndexRoute: AdminAnonymizationIndexRoute,
   AdminDatasetsIndexRoute: AdminDatasetsIndexRoute,
   AdminFraudIndexRoute: AdminFraudIndexRoute,

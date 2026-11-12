@@ -215,24 +215,6 @@ export const dashboardStatsSchema = z.object({
 });
 export type DashboardStats = z.infer<typeof dashboardStatsSchema>;
 
-export const responsesOverTimeSchema = z.object({
-  date: z.string(),
-  count: z.number(),
-});
-export type ResponsesOverTime = z.infer<typeof responsesOverTimeSchema>;
-
-export const answerDistributionSchema = z.object({
-  value: z.string(),
-  count: z.number(),
-});
-export type AnswerDistribution = z.infer<typeof answerDistributionSchema>;
-
-export const fraudDistributionSchema = z.object({
-  enumerator_name: z.string(),
-  scores: z.array(z.number()),
-});
-export type FraudDistributionItem = z.infer<typeof fraudDistributionSchema>;
-
 // --- Anonymization Pipeline (Celery-based) ---
 
 export const anonymizationRunSchema = z.object({
@@ -381,3 +363,123 @@ export const publicResponseSubmissionSchema = z.object({
   gps_lng: z.number().nullable().optional(),
 });
 export type PublicResponseSubmissionInput = z.infer<typeof publicResponseSubmissionSchema>;
+
+// --- Parquet analytics (DuckDB over published files) ---
+
+/** GET /api/analytics/parquet/status/{survey_id} */
+export interface ParquetStatus {
+  survey_id: number;
+  outbox: Record<string, number>; // status → row count (pending/processing/processed/failed/deleted)
+  analytics_available: boolean;
+  available_surveys: number[];
+}
+
+/** GET /api/analytics/parquet/summary/{survey_id} */
+export interface ParquetSummary {
+  survey_id: number;
+  responses: number;
+  answers: number;
+  questions: number;
+  missing_answers: number;
+  first_submitted: string | null;
+  last_submitted: string | null;
+}
+
+export type ParquetValueType =
+  | 'missing'
+  | 'numeric'
+  | 'boolean'
+  | 'date'
+  | 'choice'
+  | 'multi_choice'
+  | 'text';
+
+/** GET /api/analytics/parquet/answer-distribution/{survey_id}/{question_id} */
+export interface ParquetDistribution {
+  survey_id: number;
+  question_id: number;
+  answered_responses: number;
+  categories: { value: string; value_type: ParquetValueType; count: number }[];
+  options: { option: string; count: number }[]; // multi-select per-option counts
+  question_text: string;
+}
+
+/** GET /api/analytics/parquet/numeric-summary/{survey_id}/{question_id} */
+export interface ParquetNumericSummary {
+  survey_id: number;
+  question_id: number;
+  numeric_answers: number;
+  min: number | null;
+  max: number | null;
+  mean: number | null;
+  std: number | null;
+  percentiles: { p25: number; p50: number; p75: number } | null;
+  question_text: string;
+}
+
+/** GET /api/analytics/parquet/trend/{survey_id} */
+export interface ParquetTrend {
+  survey_id: number;
+  trend: { date: string; count: number }[];
+}
+
+/** GET /api/analytics/parquet/missing/{survey_id} */
+export interface ParquetMissingAnalysis {
+  survey_id: number;
+  total_responses: number;
+  questions: {
+    question_id: number;
+    order: number;
+    type: string;
+    answered_responses: number;
+    missing_responses: number;
+    question_text: string;
+  }[];
+}
+
+/** POST /api/analytics/parquet/export — one bounded outbox batch */
+export interface ParquetExportSummary {
+  claimed: number;
+  succeeded: number;
+  failed: number;
+  retention_deleted: number;
+  surveys_removed: number;
+  surveys_processed: { survey_id: number; answers: number }[];
+  surveys_failed: { survey_id: number; error: string }[];
+}
+
+/** GET /api/analytics/parquet/completion/{survey_id} */
+export interface ParquetCompletionBucket {
+  label: string;
+  count: number;
+}
+
+export interface ParquetCompletion {
+  survey_id: number;
+  total_responses: number;
+  questions: number;
+  fully_completed: number;
+  partial_completed: number;
+  untouched: number;
+  full_completion_rate: number; // 0-100
+  avg_answer_rate: number;      // 0-100
+  avg_answers_per_response: number;
+  buckets: ParquetCompletionBucket[];
+}
+
+/** GET /api/analytics/parquet/cross-tab/{survey_id}?row_question_id=&col_question_id= */
+export interface ParquetCrossTab {
+  survey_id: number;
+  row_question_id: number;
+  col_question_id: number;
+  row_question_text: string;
+  col_question_text: string;
+  cells: { row: string; col: string; count: number }[];
+  row_keys: { value: string; total: number }[];
+  col_keys: { value: string; total: number }[];
+  total_paired: number;
+  row_answered: number;
+  col_answered: number;
+  row_truncated: boolean;
+  col_truncated: boolean;
+}

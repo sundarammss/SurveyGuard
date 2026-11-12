@@ -18,15 +18,15 @@ interface TableProps<T> {
 
 export function Table<T>({ columns, data, onRowClick, keyExtractor, className }: TableProps<T>) {
   return (
-    <div className={twMerge('overflow-x-auto rounded-xl border border-border', className)}>
+    <div className={twMerge('overflow-x-auto rounded-[10px] border border-border bg-bg-secondary', className)}>
       <table className="w-full">
         <thead>
-          <tr className="border-b border-border bg-bg-tertiary">
+          <tr className="border-b border-border-light bg-bg-tertiary/60">
             {columns.map((col) => (
               <th
                 key={col.key}
                 className={twMerge(
-                  'px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-text-muted',
+                  'px-4 py-2.5 text-left font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-text-secondary',
                   col.className
                 )}
               >
@@ -41,7 +41,7 @@ export function Table<T>({ columns, data, onRowClick, keyExtractor, className }:
               key={keyExtractor(item)}
               onClick={() => onRowClick?.(item)}
               className={twMerge(
-                'bg-bg-secondary transition-colors',
+                'transition-colors',
                 onRowClick && 'cursor-pointer hover:bg-bg-hover'
               )}
             >

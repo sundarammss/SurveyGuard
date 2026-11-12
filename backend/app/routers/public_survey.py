@@ -209,6 +209,11 @@ def submit_public_response(
             answer_duration_seconds=ans.answer_duration_seconds,
         ))
 
+    # Transactional outbox row for the analytics pipeline, committed
+    # atomically with the submission (see responses.py for rationale).
+    from app.services.analytics.service import add_outbox_row
+    add_outbox_row(db, response.id, survey.id)
+
     db.commit()
     db.refresh(response)
 
@@ -219,5 +224,12 @@ def submit_public_response(
         score_new_response.delay(response.id)
     except Exception as exc:
         logger.warning("Failed to queue fraud scoring for public response %d: %s", response.id, exc)
+
+    # Asynchronous outbox export (bounded batch); non-fatal on failure.
+    try:
+        from app.services.analytics.tasks import export_analytics_batch
+        export_analytics_batch.delay()
+    except Exception as exc:
+        logger.warning("Failed to queue analytics export for response %d: %s", response.id, exc)
 
     return {"id": response.id, "submitted_at": response.submitted_at.isoformat()}
