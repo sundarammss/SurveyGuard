@@ -19,6 +19,7 @@ class UploadedDataset(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     filename = Column(String(255), nullable=False)
     uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
     row_count = Column(Integer, nullable=False)
     column_names = Column(JSON, nullable=False)  # list[str]
     status = Column(

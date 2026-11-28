@@ -51,6 +51,7 @@ def claim_pending_outbox(
     limit: int | None = None,
     max_attempts: int | None = None,
     stale_minutes: int | None = None,
+    survey_scope=None,
 ) -> list[int]:
     """Atomically claim up to ``limit`` outbox rows for processing.
 
@@ -87,6 +88,8 @@ def claim_pending_outbox(
         .limit(limit)
         .with_for_update(skip_locked=True)
     )
+    if survey_scope is not None:
+        stmt = stmt.where(AnalyticsOutbox.survey_id.in_(survey_scope))
     ids = db.execute(stmt).scalars().all()
     if not ids:
         return []
@@ -192,6 +195,7 @@ def process_pending_outbox(
     claim_limit: int | None = None,
     max_attempts: int | None = None,
     session_factory: Any = None,
+    survey_scope=None,
 ) -> dict[str, Any]:
     """Claim pending outbox rows and re-materialize the affected surveys.
 
@@ -218,8 +222,9 @@ def process_pending_outbox(
 
     try:
         # Reconcile published files even when there is no claimable work.
-        summary["surveys_removed"] = sweep_orphaned_surveys(db)
-        claimed_ids = claim_pending_outbox(db, claim_limit, max_attempts)
+        if survey_scope is None:
+            summary["surveys_removed"] = sweep_orphaned_surveys(db)
+        claimed_ids = claim_pending_outbox(db, claim_limit, max_attempts, survey_scope=survey_scope)
         summary["claimed"] = len(claimed_ids)
         if not claimed_ids:
             return summary

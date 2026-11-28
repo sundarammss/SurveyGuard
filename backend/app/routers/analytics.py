@@ -6,6 +6,7 @@ from app.database import get_db
 from app.models import User, Survey, Response, Question, FraudScore, AnonymizedRecord, AnalyticsOutbox
 from app.schemas import DashboardStats
 from app.auth import require_role
+from app.workspace_access import require_survey, survey_ids
 from app.services.analytics import queries as pq_queries
 from app.services.analytics.queries import AnalyticsDataUnavailable
 
@@ -15,14 +16,22 @@ router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 @router.get("/dashboard", response_model=DashboardStats)
 def dashboard(db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
     """Summary statistics for the dashboard."""
-    active_surveys = db.query(func.count(Survey.id)).filter(Survey.is_active == True).scalar() or 0
-    total_responses = db.query(func.count(Response.id)).scalar() or 0
+    visible_surveys = survey_ids(admin)
+    active_surveys = db.query(func.count(Survey.id)).filter(
+        Survey.id.in_(visible_surveys), Survey.is_active.is_(True),
+    ).scalar() or 0
+    total_responses = db.query(func.count(Response.id)).filter(
+        Response.survey_id.in_(visible_surveys),
+    ).scalar() or 0
     pending_fraud = (
         db.query(func.count(FraudScore.id))
-        .filter(FraudScore.status == "pending")
+        .join(Response, Response.id == FraudScore.response_id)
+        .filter(FraudScore.status == "pending", Response.survey_id.in_(visible_surveys))
         .scalar() or 0
     )
-    last_anon = db.query(func.max(AnonymizedRecord.id)).scalar()
+    last_anon = db.query(func.max(AnonymizedRecord.id)).join(
+        Response, Response.id == AnonymizedRecord.response_id,
+    ).filter(Response.survey_id.in_(visible_surveys)).scalar()
     last_anonymized_run = None
     if last_anon:
         record = db.query(AnonymizedRecord).filter(AnonymizedRecord.id == last_anon).first()
@@ -53,12 +62,6 @@ def _question_text(db: Session, survey_id: int, question_id: int) -> str:
     return q.text if q else ""
 
 
-def _require_survey(db: Session, survey_id: int) -> None:
-    """Exposure boundary: never serve analytics for a deleted survey."""
-    if not db.query(Survey.id).filter(Survey.id == survey_id).first():
-        raise HTTPException(status_code=404, detail="Survey not found")
-
-
 def _outbox_status(db: Session, survey_id: int) -> dict:
     rows = (
         db.query(AnalyticsOutbox.status, func.count(AnalyticsOutbox.id))
@@ -82,7 +85,7 @@ def parquet_export(
     from app.services.analytics.service import process_pending_outbox
 
     try:
-        summary = process_pending_outbox(db=None)
+        summary = process_pending_outbox(db=None, survey_scope=survey_ids(admin))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}")
     return summary
@@ -95,7 +98,7 @@ def parquet_status(
     admin: User = Depends(require_role("admin")),
 ):
     """Export ingestion status for a survey + data availability."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     status_counts = _outbox_status(db, survey_id)
     has_data = pq_queries.has_published_data(survey_id)
     return {
@@ -113,7 +116,7 @@ def parquet_summary(
     admin: User = Depends(require_role("admin")),
 ):
     """Submission counts and answer-row totals from the published data."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         return pq_queries.submission_summary(survey_id)
     except AnalyticsDataUnavailable as exc:
@@ -128,7 +131,7 @@ def parquet_answer_distribution(
     admin: User = Depends(require_role("admin")),
 ):
     """Response counts grouped by answer category for one question."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         result = pq_queries.answer_distribution(survey_id, question_id)
     except AnalyticsDataUnavailable as exc:
@@ -145,7 +148,7 @@ def parquet_numeric_summary(
     admin: User = Depends(require_role("admin")),
 ):
     """Numerical summaries (mean/percentiles/…) for a numeric question."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         result = pq_queries.numeric_summary(survey_id, question_id)
     except AnalyticsDataUnavailable as exc:
@@ -162,7 +165,7 @@ def parquet_trend(
     admin: User = Depends(require_role("admin")),
 ):
     """Per-day submission-count trend from the published data."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         return pq_queries.response_trend(survey_id, limit_days=days)
     except AnalyticsDataUnavailable as exc:
@@ -179,7 +182,7 @@ def parquet_missing(
 
     Note: counts branch-skipped questions as missing (documented policy).
     """
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         result = pq_queries.missing_response_analysis(survey_id)
     except AnalyticsDataUnavailable as exc:
@@ -198,7 +201,7 @@ def parquet_completion(
     admin: User = Depends(require_role("admin")),
 ):
     """Submission-level completion stats (fully completed / partial / none)."""
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     try:
         return pq_queries.completion_overview(survey_id)
     except AnalyticsDataUnavailable as exc:
@@ -220,7 +223,7 @@ def parquet_cross_tab(
     """
     if row_question_id == col_question_id:
         raise HTTPException(status_code=400, detail="Choose two different questions")
-    _require_survey(db, survey_id)
+    require_survey(db, survey_id, admin)
     found = (
         db.query(Question.id)
         .filter(

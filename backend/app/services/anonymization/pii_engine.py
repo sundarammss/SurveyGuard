@@ -15,6 +15,7 @@ Design:
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any
 
@@ -147,8 +148,8 @@ def clean_analyzer_results(results: list[dict], text: str) -> list[dict]:
     1. Filter out known-non-PII values and low-confidence detections.
     2. Re-classify spans that look like addresses/locations as LOCATION
        rather than PERSON.
-    3. Resolve overlaps: keep the longer span; prefer EMAIL_ADDRESS over URL
-       when they share characters.
+    3. Merge overlapping spans without losing coverage; prefer address/location
+       labels over PERSON and EMAIL_ADDRESS over URL.
 
     Args:
         results: Raw list of entity dicts from the Presidio Analyzer.
@@ -198,27 +199,25 @@ def clean_analyzer_results(results: list[dict], text: str) -> list[dict]:
 
         filtered.append(entity)
 
-    # Resolve overlaps: sort by start ascending, then end descending (longer spans first)
-    sorted_results = sorted(filtered, key=lambda x: (x.get("start", 0), -x.get("end", 0)))
+    # Merge overlapping intervals, including chains, without exposing tails.
+    sorted_results = sorted(filtered, key=lambda x: (x["start"], -x["end"]))
     keep: list[dict] = []
+    priority = {"URL": 1, "EMAIL_ADDRESS": 2, "PERSON": 3, "LOCATION": 4, "ADDRESS": 5}
     for current in sorted_results:
-        overlap = False
-        for i, accepted in enumerate(keep):
-            # Overlap condition: max(s1, s2) < min(e1, e2)
-            if (
-                max(current.get("start", 0), accepted.get("start", 0))
-                < min(current.get("end", 0), accepted.get("end", 0))
-            ):
-                overlap = True
-                # Prefer EMAIL_ADDRESS over URL when overlapping
-                if (
-                    current.get("entity_type") == "EMAIL_ADDRESS"
-                    and accepted.get("entity_type") == "URL"
-                ):
-                    keep[i] = current
-                break
-        if not overlap:
-            keep.append(current)
+        if not keep or current["start"] >= keep[-1]["end"]:
+            keep.append(dict(current))
+            continue
+        accepted = keep[-1]
+        entity_type = max(
+            (accepted["entity_type"], current["entity_type"]),
+            key=lambda kind: priority.get(kind, 0),
+        )
+        keep[-1] = {
+            "start": accepted["start"],
+            "end": max(accepted["end"], current["end"]),
+            "entity_type": entity_type,
+            "score": max(accepted.get("score", 1.0), current.get("score", 1.0)),
+        }
 
     return keep
 
@@ -323,7 +322,25 @@ def redact_free_text(
             _cache[text] = result
         return result
 
-    # Clean and resolve overlaps, false positives
+    # Validate before slicing. Malformed detections must withhold the text.
+    valid = all(
+        isinstance(entity, dict)
+        and type(entity.get("start")) is int
+        and type(entity.get("end")) is int
+        and 0 <= entity["start"] < entity["end"] <= len(text)
+        and isinstance(entity.get("entity_type"), str)
+        and bool(entity["entity_type"].strip())
+        and type(entity.get("score")) in (int, float)
+        and math.isfinite(entity["score"])
+        and 0 <= entity["score"] <= 1
+        for entity in analyzer_results
+    )
+    if not valid:
+        result = (_fail_closed_text(), True)
+        if _cache is not None:
+            _cache[text] = result
+        return result
+
     analyzer_results = clean_analyzer_results(analyzer_results, text)
 
     # If no entities detected, still run India-specific regex pass
@@ -354,7 +371,7 @@ def redact_free_text(
             if _cache is not None:
                 _cache[text] = result
             return result
-        redacted = resp.json().get("text", text)
+        redacted = resp.json().get("text")
     except Exception as exc:
         logger.warning("Presidio anonymizer error: %s", exc)
         result = (_fail_closed_text(), True)
@@ -380,7 +397,7 @@ def redact_free_text(
 def register_custom_presidio_recognizers() -> None:
     """Register custom Presidio recognizers at application startup.
 
-    Called once in main.py lifespan, not per-request.  Failure is non-fatal:
+    Called by the explicit schema upgrade command, not per-request.  Failure is non-fatal:
     the India-specific regex pass in apply_pattern_redactions() still catches
     these patterns even if Presidio doesn't recognise them natively.
     """
@@ -458,6 +475,13 @@ def anonymize_column_value(
             _cache[cache_key] = result
         return result
 
+    # Address context takes precedence over Street Name and Contact Address.
+    # Withhold the entire field, independent of NLP availability or confidence.
+    if any(k in col_lower for k in ("address", "street")):
+        return _store(("<ADDRESS>", False))
+    if "location" in col_lower:
+        return _store(("<LOCATION>", False))
+
     # For Date of Birth / DOB: extract year only
     if "dob" in col_lower or "dateofbirth" in col_lower or "birth" in col_lower:
         match = re.search(r"\b\d{4}\b", val_str)
@@ -486,34 +510,13 @@ def anonymize_column_value(
         return _store(("<DRIVER_LICENSE>", False))
 
     if "name" in col_lower:
-        redacted, failed = redact_free_text(val_str, _cache=None)
-        if not failed:
-            # Normalize: if Presidio produced any placeholder, use it as-is;
-            # otherwise fall back to generic <PERSON> tag.
-            if "<" in redacted and ">" in redacted:
-                return _store((redacted, False))
         return _store(("<PERSON>", False))
 
     if "email" in col_lower:
-        redacted, failed = redact_free_text(val_str, _cache=None)
-        if not failed and "<" in redacted and ">" in redacted:
-            return _store((redacted, False))
         return _store(("<EMAIL_ADDRESS>", False))
 
     if any(k in col_lower for k in ("phone", "mobile", "contact", "tele")):
-        redacted, failed = redact_free_text(val_str, _cache=None)
-        if not failed and "<" in redacted and ">" in redacted:
-            return _store((redacted, False))
         return _store(("<PHONE_NUMBER>", False))
-
-    if any(k in col_lower for k in ("address", "location", "street")):
-        # If it looks like a street address with a leading number, handle directly
-        if re.search(r"\b\d{1,4}\s+", val_str):
-            return _store(("<ADDRESS>", False))
-        redacted, failed = redact_free_text(val_str, _cache=None)
-        if not failed and "<" in redacted and ">" in redacted:
-            return _store((redacted, False))
-        return _store(("<LOCATION>", False))
 
     # Generic free-text fallback — go through Presidio
     return _store(redact_free_text(val_str, _cache=_cache))

@@ -1,3 +1,5 @@
+import { currentUserWithOffline } from './offline';
+import { removeRecord, saveRecord } from './offline-store';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import type {
@@ -46,7 +48,8 @@ import type {
 export function useCurrentUser() {
   return useQuery<User>({
     queryKey: ['auth', 'me'],
-    queryFn: () => api.get('/api/auth/me'),
+    queryFn: currentUserWithOffline,
+    networkMode: 'always',
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
@@ -57,8 +60,11 @@ export function useLogin() {
   return useMutation({
     mutationFn: (data: { email: string; password: string }) =>
       api.post<User>('/api/auth/login', data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['auth'] });
+    onSuccess: async (user) => {
+      qc.clear();
+      qc.setQueryData(['auth', 'me'], user);
+      if (user.role === 'enumerator') await saveRecord('offline-user', user).catch(() => {});
+      else await removeRecord('offline-user').catch(() => {});
     },
   });
 }
@@ -67,7 +73,8 @@ export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post('/api/auth/logout'),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await removeRecord('offline-user').catch(() => {});
       qc.clear();
       window.location.href = '/login';
     },

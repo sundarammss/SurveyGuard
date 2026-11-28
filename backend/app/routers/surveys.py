@@ -10,6 +10,7 @@ from app.schemas import (
     BranchRuleCreate, BranchRuleResponse,
 )
 from app.auth import get_current_user, require_role
+from app.workspace_access import require_survey
 from app.services.analytics.service import enqueue_export, mark_survey_pending
 
 router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
@@ -18,10 +19,11 @@ router = APIRouter(prefix="/api/surveys", tags=["Surveys"])
 @router.get("/", response_model=list[SurveyResponse])
 def list_surveys(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """List surveys. Admin sees all, enumerator sees active surveys with open enumerator_app collector."""
+    workspace_surveys = db.query(Survey).filter(Survey.workspace_id == current_user.workspace_id)
     if current_user.role in ("admin", "organization"):
-        surveys = db.query(Survey).all()
+        surveys = workspace_surveys.all()
     else:
-        active_surveys = db.query(Survey).filter(Survey.is_active == True).all()
+        active_surveys = workspace_surveys.filter(Survey.is_active == True).all()
         closed_survey_ids = set(
             row[0] for row in db.query(SurveyCollector.survey_id)
             .filter(
@@ -41,7 +43,7 @@ def create_survey(
     admin: User = Depends(require_role("admin")),
 ):
     """Create a new survey (admin only). Automatically creates default enumerator_app collector."""
-    survey = Survey(title=body.title, description=body.description, created_by=admin.id)
+    survey = Survey(title=body.title, description=body.description, created_by=admin.id, workspace_id=admin.workspace_id)
     db.add(survey)
     db.flush()
 
@@ -60,9 +62,7 @@ def create_survey(
 @router.get("/{survey_id}", response_model=SurveyDetail)
 def get_survey(survey_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get survey detail with questions and branch rules."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, current_user)
 
     if current_user.role not in ("admin", "organization"):
         if not survey.is_active:
@@ -81,8 +81,10 @@ def get_survey(survey_id: int, db: Session = Depends(get_db), current_user: User
                 detail="Enumerator collection channel is closed for this survey",
             )
 
-    return survey
-
+    from app.submission_identity import survey_fingerprint
+    result = SurveyDetail.model_validate(survey)
+    result.definition_fingerprint = survey_fingerprint(survey)
+    return result
 
 
 @router.post("/{survey_id}/questions", response_model=QuestionResponse, status_code=status.HTTP_201_CREATED)
@@ -93,9 +95,7 @@ def add_question(
     admin: User = Depends(require_role("admin")),
 ):
     """Add a question to a survey (admin only)."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
     question = Question(
         survey_id=survey_id,
         text=body.text,
@@ -122,6 +122,7 @@ def update_question(
     admin: User = Depends(require_role("admin")),
 ):
     """Update a question (admin only)."""
+    require_survey(db, survey_id, admin)
     question = db.query(Question).filter(
         Question.id == question_id, Question.survey_id == survey_id
     ).first()
@@ -150,6 +151,7 @@ def delete_question(
     admin: User = Depends(require_role("admin")),
 ):
     """Delete a question (admin only)."""
+    require_survey(db, survey_id, admin)
     question = db.query(Question).filter(
         Question.id == question_id, Question.survey_id == survey_id
     ).first()
@@ -182,9 +184,7 @@ def save_branch_rules(
     admin: User = Depends(require_role("admin")),
 ):
     """Replace all branch rules for a survey (admin only)."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
     # Validate that both from_question_id and to_question_id belong to survey_id
     valid_q_ids = {q.id for q in db.query(Question.id).filter(Question.survey_id == survey_id).all()}
 
@@ -224,5 +224,6 @@ def get_branch_rules(
     current_user: User = Depends(get_current_user),
 ):
     """Get branch rules for a survey."""
+    get_survey(survey_id, db, current_user)
     rules = db.query(BranchRule).filter(BranchRule.survey_id == survey_id).all()
     return rules

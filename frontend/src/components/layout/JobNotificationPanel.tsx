@@ -200,7 +200,7 @@ export function JobNotificationPanel() {
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="bg-bg-tertiary p-2.5 rounded-lg border border-border">
-                    <div className="text-text-muted text-[10px]">Celery Queue Length</div>
+                    <div className="text-text-muted text-[10px]">Active Workspace Jobs</div>
                     <div className="text-base font-bold font-mono text-text-primary mt-0.5">
                       {redisInfo?.celery_queue_length ?? 0} tasks
                     </div>

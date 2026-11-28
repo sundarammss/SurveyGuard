@@ -7,6 +7,8 @@ Full happy-path + rejection paths:
 """
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import secrets as sec
 from datetime import datetime, timezone, timedelta
 
@@ -49,7 +51,9 @@ def client(db_session):
 
     app.dependency_overrides[get_db] = override_get_db
 
-    with TestClient(app) as c:
+    with patch("app.services.fraud_detection.tasks.score_new_response.delay"), \
+         patch("app.services.analytics.tasks.export_analytics_batch.delay"), \
+         TestClient(app) as c:
         yield c
 
     app.dependency_overrides.clear()

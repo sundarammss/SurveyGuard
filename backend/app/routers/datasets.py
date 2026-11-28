@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth import require_role
+from app.workspace_access import require_dataset
 from app.database import get_db
 from app.models import AnonymizationRun, User
 from app.models.dataset import (
@@ -110,6 +111,7 @@ async def upload_dataset(
     dataset = UploadedDataset(
         filename=file.filename,
         uploaded_by=admin.id,
+        workspace_id=admin.workspace_id,
         row_count=row_count,
         column_names=cols,
         status="pending_mapping",
@@ -158,9 +160,7 @@ def save_column_mapping(
     - At most one gps_lat and at most one gps_lon mapping
     Sets dataset status to 'ready'.
     """
-    dataset = db.query(UploadedDataset).filter(UploadedDataset.id == dataset_id).first()
-    if not dataset:
-        raise HTTPException(status_code=404, detail="UploadedDataset not found")
+    dataset = require_dataset(db, dataset_id, admin)
 
     if dataset.status == "purged":
         raise HTTPException(status_code=400, detail="Cannot configure mapping for a purged dataset")
@@ -223,6 +223,13 @@ def save_column_mapping(
             status_code=422, detail="At most one column can be mapped as 'gps_lon'"
         )
 
+    active_run = db.query(AnonymizationRun.id).filter(
+        AnonymizationRun.dataset_id == dataset_id,
+        AnonymizationRun.status.in_(("queued", "running")),
+    ).first()
+    if active_run:
+        raise HTTPException(status_code=409, detail="Wait for the active anonymization run before remapping")
+
     # Replace existing mappings
     db.query(DatasetColumnMapping).filter(DatasetColumnMapping.dataset_id == dataset_id).delete()
     db.add_all(mapping_objects)
@@ -247,9 +254,7 @@ def get_dataset(
     admin: User = Depends(require_role("admin")),
 ):
     """Get dataset metadata, mappings, and status."""
-    dataset = db.query(UploadedDataset).filter(UploadedDataset.id == dataset_id).first()
-    if not dataset:
-        raise HTTPException(status_code=404, detail="UploadedDataset not found")
+    dataset = require_dataset(db, dataset_id, admin)
 
     mappings = (
         db.query(DatasetColumnMapping)
@@ -283,11 +288,11 @@ def list_datasets(
     admin: User = Depends(require_role("admin")),
 ):
     """Paginated list of uploaded datasets."""
-    total = db.query(UploadedDataset).count()
+    query = db.query(UploadedDataset).filter(UploadedDataset.workspace_id == admin.workspace_id)
+    total = query.count()
     offset = (page - 1) * page_size
     datasets = (
-        db.query(UploadedDataset)
-        .order_by(UploadedDataset.id.desc())
+        query.order_by(UploadedDataset.id.desc())
         .offset(offset)
         .limit(page_size)
         .all()
@@ -326,9 +331,7 @@ def purge_dataset(
     Updates UploadedDataset.status = 'purged' and purged_at = now().
     Rejects with 409 if any AnonymizationRun is queued or running against it.
     """
-    dataset = db.query(UploadedDataset).filter(UploadedDataset.id == dataset_id).first()
-    if not dataset:
-        raise HTTPException(status_code=404, detail="UploadedDataset not found")
+    dataset = require_dataset(db, dataset_id, admin)
 
     # Check for queued or running anonymization runs against this dataset
     active_runs = (
@@ -369,6 +372,7 @@ def download_dataset_anonymized(
     admin: User = Depends(require_role("admin")),
 ):
     """Download the latest completed anonymized release for an external dataset."""
+    require_dataset(db, dataset_id, admin)
     latest_run = (
         db.query(AnonymizationRun)
         .filter(
@@ -433,9 +437,7 @@ def synthetic_demo(
     are NOT preserved. This is a distribution-shape preview only.
     """
     # --- Fetch dataset ---
-    dataset = db.query(UploadedDataset).filter(UploadedDataset.id == dataset_id).first()
-    if not dataset:
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset = require_dataset(db, dataset_id, admin)
     if dataset.status == "purged":
         raise HTTPException(
             status_code=400,

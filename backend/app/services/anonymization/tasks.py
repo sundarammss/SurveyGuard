@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import Counter
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -38,6 +38,7 @@ from app.services.anonymization.generalizers import (
     compute_equivalence_key,
 )
 from app.services.anonymization.pii_engine import redact_free_text, anonymize_column_value
+from app.services.anonymization.release import sensitive_columns, violates_thresholds
 
 logger = logging.getLogger(__name__)
 
@@ -206,18 +207,17 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
         newly_processed_ids: list[int] = []
 
         if run.source_type == "uploaded_dataset":
-            mappings = (
-                db.query(DatasetColumnMapping)
-                .filter(DatasetColumnMapping.dataset_id == run.dataset_id)
-                .all()
-            )
-            col_roles = {m.column_name: m.role for m in mappings}
+            if run.dataset_mapping_json is not None:
+                col_roles = json.loads(run.dataset_mapping_json)
+            else:
+                col_roles = dict(db.query(DatasetColumnMapping.column_name, DatasetColumnMapping.role)
+                                 .filter(DatasetColumnMapping.dataset_id == run.dataset_id).all())
             lat_col = next((c for c, r in col_roles.items() if r == "gps_lat"), None)
             lon_col = next((c for c, r in col_roles.items() if r == "gps_lon"), None)
 
             dataset_rows = (
                 db.query(UploadedDatasetRow)
-                .filter(UploadedDatasetRow.id.in_(response_ids))
+                .filter(UploadedDatasetRow.dataset_id == run.dataset_id, UploadedDatasetRow.id.in_(response_ids))
                 .all()
             )
 
@@ -348,7 +348,7 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
             # Existing behavior for survey responses
             responses = (
                 db.query(Response)
-                .filter(Response.id.in_(response_ids))
+                .filter(Response.survey_id == run.survey_id, Response.id.in_(response_ids))
                 .all()
             )
 
@@ -464,6 +464,20 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
 # Task 3: compute_k_anonymity
 # ---------------------------------------------------------------------------
 
+def _violating_keys(db, run: AnonymizationRun, keys: set[str] | None = None) -> list[str]:
+    rows = db.query(AnonymizedResponse.equivalence_class_key, AnonymizedResponse.anonymized_payload).filter(
+        AnonymizedResponse.run_id == run.id,
+        AnonymizedResponse.equivalence_class_key != "SUPPRESSED",
+    )
+    if keys is not None:
+        rows = rows.filter(AnonymizedResponse.equivalence_class_key.in_(keys))
+    groups = defaultdict(list)
+    for key, payload in rows:
+        groups[key].append(json.loads(payload))
+    columns = sensitive_columns(db, run)
+    return [key for key, payloads in groups.items() if violates_thresholds(payloads, run, columns)]
+
+
 @celery_app.task(bind=True)
 def compute_k_anonymity(self, run_id: int) -> None:
     """Group AnonymizedResponse rows by equivalence key; dispatch coarsening if needed."""
@@ -473,60 +487,9 @@ def compute_k_anonymity(self, run_id: int) -> None:
         if not run:
             raise ValueError(f"Run {run_id} not found")
 
-        rows = (
-            db.query(AnonymizedResponse.equivalence_class_key)
-            .filter(AnonymizedResponse.run_id == run_id)
-            .all()
-        )
-        key_counts = Counter(r[0] for r in rows)
-
-        violating_keys = [k for k, cnt in key_counts.items() if cnt < run.k_threshold]
-
-        # ----------------------------------------------------------------
-        # L-diversity enforcement (if threshold is set)
-        # ----------------------------------------------------------------
-        l_violating_keys: list[str] = []
-        if run.l_diversity_threshold and run.l_diversity_threshold >= 2:
-            l = run.l_diversity_threshold
-            # Group by equivalence key and count distinct sensitive values
-            all_rows = (
-                db.query(AnonymizedResponse.equivalence_class_key, AnonymizedResponse.anonymized_payload)
-                .filter(AnonymizedResponse.run_id == run_id)
-                .all()
-            )
-            from collections import defaultdict
-            key_to_sensitive: dict[str, set] = defaultdict(set)
-            for eq_key, payload_str in all_rows:
-                if eq_key == "SUPPRESSED":
-                    continue
-                try:
-                    payload = json.loads(payload_str)
-                    # Use the first 'sensitive' value we can find in the payload
-                    sensitive_val = payload.get("sensitive_value") or payload.get("answers")
-                    if sensitive_val is not None:
-                        key_to_sensitive[eq_key].add(str(sensitive_val)[:64])
-                except Exception:
-                    pass
-            l_violating_keys = [
-                k for k, vals in key_to_sensitive.items()
-                if len(vals) < l and k not in violating_keys
-            ]
-            if l_violating_keys:
-                logger.info(
-                    "Run %d: %d equivalence classes fail l-diversity (l=%d)",
-                    run_id, len(l_violating_keys), l,
-                )
-
-        all_violating = list(set(violating_keys + l_violating_keys))
+        all_violating = _violating_keys(db, run)
 
         if all_violating:
-            logger.info(
-                "Run %d: %d equivalence classes require coarsening (k violations=%d, l violations=%d)",
-                run_id,
-                len(all_violating),
-                len(violating_keys),
-                len(l_violating_keys),
-            )
             chain(
                 coarsen_and_reprocess.si(run_id, all_violating, pass_number=1).set(
                     link_error=mark_run_failed.s(run_id=run_id)
@@ -566,6 +529,10 @@ def coarsen_and_reprocess(self, run_id: int, violating_keys: list[str], pass_num
     """
     db = SessionLocal()
     try:
+        run = db.get(AnonymizationRun, run_id)
+        if run is None:
+            raise ValueError(f"Run {run_id} not found")
+
         current_violating_keys = violating_keys
         current_pass = pass_number
 
@@ -582,7 +549,7 @@ def coarsen_and_reprocess(self, run_id: int, violating_keys: list[str], pass_num
             if not records:
                 break
 
-            if current_pass > MAX_COARSEN_PASSES:
+            if run.source_type == "uploaded_dataset" or current_pass > MAX_COARSEN_PASSES:
                 # Suppress all remaining violators
                 for rec in records:
                     payload = json.loads(rec.anonymized_payload)
@@ -624,23 +591,7 @@ def coarsen_and_reprocess(self, run_id: int, violating_keys: list[str], pass_num
 
             db.commit()
 
-            # Re-check if still violating
-            key_counts = Counter(
-                r[0]
-                for r in db.query(AnonymizedResponse.equivalence_class_key)
-                .filter(
-                    AnonymizedResponse.run_id == run_id,
-                    AnonymizedResponse.equivalence_class_key.in_(list(updated_keys)),
-                )
-                .all()
-            )
-
-            run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).first()
-            k = run.k_threshold if run else 3
-            current_violating_keys = [key for key, cnt in key_counts.items() if cnt < k]
-
-            if not current_violating_keys:
-                break  # All classes now satisfy k-anonymity
+            current_violating_keys = _violating_keys(db, run, updated_keys)
 
             current_pass += 1
 

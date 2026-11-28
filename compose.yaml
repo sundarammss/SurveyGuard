@@ -1,7 +1,23 @@
 name: surveyguard
 
 services:
+  schema:
+    pull_policy: build
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.schema_upgrade", "--register-presidio"]
+    environment:
+      DATABASE_URL: &database_url mysql+pymysql://surveyguard:${MYSQL_PASSWORD:-change-me}@mysql:3306/surveyguard
+      PRESIDIO_ANALYZER_URL: http://presidio-analyzer:3000
+    depends_on:
+      mysql:
+        condition: service_healthy
+      presidio-analyzer:
+        condition: service_started
+
   frontend:
+    pull_policy: build
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -13,11 +29,12 @@ services:
     restart: unless-stopped
 
   api:
+    pull_policy: build
     build:
       context: ./backend
       dockerfile: Dockerfile
     environment:
-      DATABASE_URL: mysql+pymysql://surveyguard:${MYSQL_PASSWORD:-change-me}@mysql:3306/surveyguard
+      DATABASE_URL: *database_url
       REDIS_URL: redis://redis:6379/0
       PRESIDIO_ANALYZER_URL: http://presidio-analyzer:3000
       PRESIDIO_ANONYMIZER_URL: http://presidio-anonymizer:3000
@@ -26,6 +43,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-openrouter/meta-llama/llama-3.3-8b-instruct:free}
       CORS_ORIGINS: '["http://localhost:${APP_PORT:-8080}"]'
     depends_on:
+      schema:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       redis:
@@ -38,7 +57,7 @@ services:
       - fraud-models:/app/app/models_dir
       - analytics-data:/app/data/analytics
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/', timeout=5)"]
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/ready', timeout=5)"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -46,12 +65,13 @@ services:
     restart: unless-stopped
 
   worker:
+    pull_policy: build
     build:
       context: ./backend
       dockerfile: Dockerfile
     command: ["uv", "run", "--no-sync", "celery", "-A", "app.celery_app", "worker", "--loglevel=info"]
     environment:
-      DATABASE_URL: mysql+pymysql://surveyguard:${MYSQL_PASSWORD:-change-me}@mysql:3306/surveyguard
+      DATABASE_URL: *database_url
       REDIS_URL: redis://redis:6379/0
       PRESIDIO_ANALYZER_URL: http://presidio-analyzer:3000
       PRESIDIO_ANONYMIZER_URL: http://presidio-anonymizer:3000
@@ -59,6 +79,8 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-openrouter/meta-llama/llama-3.3-8b-instruct:free}
     depends_on:
+      schema:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       redis:
@@ -73,6 +95,7 @@ services:
     restart: unless-stopped
 
   mysql:
+    pull_policy: missing
     image: mysql:8.4
     environment:
       MYSQL_DATABASE: surveyguard
@@ -83,7 +106,13 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u surveyguard -p$$MYSQL_PASSWORD --silent"]
+      # The temporary initialization server listens only on a Unix socket.
+      test:
+        - CMD-SHELL
+        - >-
+          mysql --protocol=TCP --host=127.0.0.1 --port=3306
+          --user="$$MYSQL_USER" --password="$$MYSQL_PASSWORD"
+          --database="$$MYSQL_DATABASE" --execute="SELECT 1" >/dev/null
       interval: 10s
       timeout: 5s
       retries: 10
@@ -91,6 +120,7 @@ services:
     restart: unless-stopped
 
   redis:
+    pull_policy: missing
     image: redis:7.4-alpine
     command: redis-server --appendonly yes
     volumes:
@@ -103,10 +133,12 @@ services:
     restart: unless-stopped
 
   presidio-analyzer:
+    pull_policy: missing
     image: mcr.microsoft.com/presidio-analyzer:latest
     restart: unless-stopped
 
   presidio-anonymizer:
+    pull_policy: missing
     image: mcr.microsoft.com/presidio-anonymizer:latest
     restart: unless-stopped
 

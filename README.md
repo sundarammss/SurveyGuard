@@ -1,6 +1,43 @@
 # SurveyGuard 🛡️
 
-**SurveyGuard** is a production-grade, end-to-end privacy-preserving survey management platform built as a final-year project. It covers the full lifecycle of survey data: creation, collection by enumerators with real-time paradata & GPS capture, unsupervised IsolationForest fraud detection, K-anonymity/L-diversity anonymization, PII redaction via Microsoft Presidio, differential privacy simulation using IBM OpenDP, and a synthetic fraud injection evaluation harness — all within a single unified platform.
+**SurveyGuard** is a survey management platform built as a final-year project. It supports survey design, field and public collection, Isolation Forest fraud scoring, survey and dataset anonymization workflows, Presidio redaction, and an OpenDP distribution demo.
+
+## System Overview
+
+The browser sends HTTP requests to FastAPI for survey editing, collection, administration, and analytics. FastAPI stores operational data in MySQL and dispatches anonymization, fraud scoring, and analytics export work to Celery through Redis.
+
+```mermaid
+flowchart LR
+    Browser["React browser app"] -->|HTTP| API["FastAPI"]
+    API -->|SQL| MySQL[("MySQL")]
+    API -->|Queue jobs| Redis[("Redis")]
+    Redis -->|Deliver jobs| Worker["Celery worker"]
+    Worker -->|SQL| MySQL
+    Worker -->|Publish| Parquet[("Analytics Parquet")]
+    API -->|Read aggregates| Parquet
+    Worker -->|HTTP| Presidio["Presidio"]
+```
+
+## Subdirectories & System Boundaries
+
+- [Backend](./backend/README.md) owns the FastAPI routes, database models and migrations, background worker tasks, and operator scripts.
+- [Frontend](./frontend/README.md) owns the browser application, survey runner, administrator and collector routes, and API client.
+
+## Global Invariants
+
+- The browser API client includes credentials. Login sets an HTTP-only `access_token` cookie, and the backend resolves users from that token. The admin role check also accepts the organization role. [frontend/src/lib/api.ts:api] [backend/app/routers/auth.py:login] [backend/app/auth.py:get_current_user] [backend/app/auth.py:require_role]
+- Both enumerator and public submissions commit the response, answers, and analytics outbox entry before dispatching background work. [backend/app/routers/responses.py:submit_response] [backend/app/routers/public_survey.py:submit_public_response]
+- Analytics exports publish each survey's Parquet generation together under a survey-specific lock. The analytics API exposes aggregate queries behind the admin role check. [backend/app/services/analytics/export.py:publish_survey_tables] [backend/app/routers/analytics.py:parquet_summary] [backend/app/routers/analytics.py:parquet_cross_tab]
+
+## Global Side Effects
+
+- The API and worker use the configured MySQL database. Celery uses Redis as its broker and result backend. The Compose services share model and analytics volumes. [compose.yaml:services.api] [compose.yaml:services.worker] [backend/app/celery_app.py:celery_app]
+- The anonymization worker calls Presidio for free-text redaction. AI-assisted survey generation sends requests through LiteLLM. [backend/app/services/anonymization/pii_engine.py:redact_free_text] [backend/app/services/ai_service.py:generate_questions]
+
+## System Verification
+
+- Run the [backend pytest suite with temporary test data](./backend/README.md#verification).
+- From `frontend`, run `pnpm build` to type-check and bundle the application.
 
 ---
 
@@ -35,17 +72,17 @@
 | # | Feature | Description |
 |---|---------|-------------|
 | 1 | **Multi-Role Auth** | Admin / Organization / Enumerator role separation with session-based auth |
-| 2 | **Survey Builder** | Create surveys with multiple question types, edit, manage lifecycle |
+| 2 | **Survey Builder** | Create surveys, edit questions and branch rules, and manage collectors |
 | 3 | **AI Question Generation** | LLM-powered question candidate generation via OpenRouter API |
 | 4 | **AI Branch Logic & XState** | AI skip logic + XState v5 state machine for dynamic survey navigation |
-| 5 | **Enumerator Paradata** | Mobile survey runner with start/end GPS capture, per-question timing, and duration tracking |
+| 5 | **Survey Collection** | GPS and timing for field interviews, plus public survey links with optional expiry and response limits |
 | 6 | **ML Fraud Detection** | Unsupervised IsolationForest model using 5 engineered paradata features + Evaluation Harness |
 | 7 | **Anonymization Hub** | Unified UI for both survey-response and external-file anonymization |
-| 8 | **K-Anonymity Pipeline** | k-anonymity + l-diversity on survey responses via async Celery workers |
+| 8 | **Survey Anonymization** | Background generalization, redaction, and equivalence-class checks |
 | 9 | **External Dataset Pipeline** | Upload CSV/Excel, map column roles, run k-anonymity, purge raw data |
 | 10 | **DP Synthetic Demo** | OpenDP Laplace + k-RR mechanisms, ε-slider, side-by-side distribution charts |
 | 11 | **Analytics Dashboard** | Survey Analytics workspace (trends, question breakdowns, cross-tabs, data quality) over DuckDB/Parquet; fraud and k-anonymity visuals live in Fraud Detection / Anonymization |
-| 12 | **Admin Dashboard** | Real-time stats, active run monitoring, system overview |
+| 12 | **Admin Dashboard** | Active surveys, total responses, pending reviews, and a legacy anonymization date |
 
 ---
 
@@ -69,18 +106,18 @@ Three distinct user roles with completely separate interfaces:
 
 ### 2. 📋 Survey Management
 
-Full CRUD lifecycle for surveys, accessible at `/admin/surveys`.
+Administrators can create and view surveys at `/admin/surveys`. The survey detail page shows the active or draft status and provides separate controls for collection channels.
 
 **Features:**
-- Create surveys with title and description
+- Create surveys with a title, description, and a default active enumerator collector
 - Add / edit / delete questions with multiple question types (`single_select`, `multi_select`, `free_text`)
-- Activate / deactivate surveys (Active → visible to enumerators; Draft → hidden)
+- Open or close collection channels from the Collectors tab
 - View all responses per survey
 - Link surveys to the anonymization pipeline
 
 **API Endpoints:**
 ```
-GET    /api/surveys/                              List all surveys
+GET    /api/surveys/                              List surveys visible to the caller
 POST   /api/surveys/                              Create survey
 GET    /api/surveys/{survey_id}                   Get survey detail with questions
 POST   /api/surveys/{survey_id}/questions         Add question
@@ -99,11 +136,12 @@ At the survey builder, users can generate question candidates via an LLM.
 - Each candidate includes: question text, question type, and suggested answer choices
 - Accept or reject candidates individually before adding to the survey
 - Powered by LiteLLM (OpenRouter gateway) — model configurable via `LLM_MODEL` env var
-- Supports any OpenRouter-compatible model (default: `openrouter/google/gemma-4-26b-a4b-it:free`)
+- The configured default is `openrouter/meta-llama/llama-3.3-8b-instruct:free`.
 
 **API Endpoints:**
 ```
-POST /api/ai/generate-questions    Body: {survey_context: string, num_questions: int}
+POST /api/ai/generate-questions
+{"topic": "Household water access", "n": 5, "question_type": "single_select"}
 ```
 
 ---
@@ -133,12 +171,16 @@ POST /api/ai/suggest-branch-logic             AI suggests rules based on survey 
 Mobile-friendly survey-taking interface at `/enumerator/surveys/$surveyId`.
 
 **Features:**
-- Lists all active surveys assigned to the enumerator
+- Lists active surveys and excludes surveys with a closed enumerator collector.
 - Executes conditional branch logic in real time using XState v5
-- **Dual GPS Capture**: Captures native browser Geolocation at survey start (`gps_start`) and final submission (`gps_end`); handles denial gracefully without crashing or using placeholder `0,0` coordinates
+- **GPS capture** requires location permission and starting coordinates before an interview begins. The runner attempts to capture ending coordinates and uses starting coordinates for the submission location if the attempt fails. The enumerator submission endpoint requires coordinates and `gps_available: true`.
 - **Per-Question Timing**: Tracks high-precision entry/exit timestamps (`performance.now()`) per question and logs timings across forward and backward navigation
 - **Total Duration**: Logs total submission duration in milliseconds
 - Clean single-page form UX with animated progress indication
+
+#### Public survey links
+
+Administrators can create a `public_link` collector, share its URL, and close it when collection ends. The public survey at `/public/survey/$publicToken` runs without login, and its submission API accepts optional GPS. Survey loading and submission both check the collector's status, optional expiry, and optional response limit.
 
 ---
 
@@ -152,8 +194,8 @@ Unsupervised machine learning fraud detection at `/admin/fraud`.
   2. `gps_deviation`: Haversine distance (in km) from submission GPS to enumerator's historical centroid.
   3. `straightlining_score`: Proportion of consecutive MCQ questions answered with the identical choice (free-text excluded).
   4. `jaccard_similarity`: Maximum answer similarity against responses from *different* enumerators on the same survey.
-  5. `peer_deviation`: Cosine/chi-square deviation of response choices from the population-wide answer distribution.
-- **Unsupervised Model** (`app/services/fraud_detection/model.py`): `scikit-learn` `IsolationForest` trained on feature matrices; continuous anomaly scoring via `score_samples()`; persisted per survey in `backend/models_dir/`.
+  5. `peer_deviation` averages one minus the observed frequency of each selected answer within its question.
+- **Unsupervised Model** (`app/services/fraud_detection/model.py`) trains a scikit-learn `IsolationForest` on feature matrices, scores with `score_samples()`, and stores model files in `backend/app/models_dir/`.
 - **Async Celery Pipeline** (`app/services/fraud_detection/tasks.py`): `score_new_response` runs asynchronously on submission; `retrain_fraud_model` retrains model on demand.
 - **Synthetic Fraud Injection Evaluation Harness** (`app/services/fraud_detection/evaluation/`):
   - Injects known, labeled fraud patterns (`speeding`, `gps_teleport`, `straightlining`, `duplicate`, `peer_deviation`) into clean populations.
@@ -190,24 +232,24 @@ Central access point at `/admin/anonymization` with two tabs:
 
 ### 8. 🔒 Survey Response Anonymization
 
-Full k-anonymity + l-diversity pipeline for survey responses at `/admin/anonymization/$surveyId`.
+The background anonymization workflow for survey responses is available at `/admin/anonymization/$surveyId`.
 
 **Privacy Mechanisms:**
 
 | Mechanism | Description |
 |-----------|-------------|
-| **k-Anonymity** | Every released record shares quasi-identifiers with at least k−1 others (minimum k=2) |
-| **l-Diversity** | Within each equivalence class, sensitive attribute values must have at least l distinct values (optional, minimum l=2) |
-| **GPS Generalization** | Latitude/longitude rounded to 1 decimal place (~11 km grid) |
+| **k-Anonymity check** | Flags equivalence classes smaller than the configured minimum k, which must be at least 2 |
+| **l-Diversity check** | The initial pass optionally checks distinct values when the threshold is at least 2. Coarsening rechecks group size against k |
+| **GPS Generalization** | Latitude and longitude are floored to a one-decimal grid initially |
 | **Duration Bucketization** | Response duration converted to ranges (0–5 min, 5–10 min, etc.) |
-| **Numeric Bucketing** | Continuous numeric quasi-identifiers generalized to 10-unit ranges |
 | **PII Redaction** | Free-text answers processed by **Microsoft Presidio** over HTTP to detect and mask names, Aadhaar, PAN, emails, phone numbers |
-| **Consistency Cache** | Intra-dataset consistency cache ensures identical PII values receive identical pseudonyms |
+| **Redaction cache** | Within a batch, repeated inputs reuse cached redaction results |
 
 **Pipeline Execution:**
-- Celery + Redis async background workers — no request timeout risk for large datasets
+- Celery workers process runs asynchronously through Redis.
 - Real-time progress polling (every 2 seconds) with animated progress bar
 - Dual-ID separation (`original_response_id` vs `dataset_row_id`) prevents foreign key constraint conflicts
+- Remaining threshold violations are suppressed. Downloads exclude suppressed rows and redaction failures, recheck k and optional l on the eligible subset, and require approval from another workspace administrator. Approval covers an exact content fingerprint; downloads record an audit event. Older dataset runs without a mapping snapshot must be rerun.
 
 **API Endpoints:**
 ```
@@ -228,19 +270,19 @@ GET  /api/anonymization-runs/redis-queue                   Redis queue inspector
 Upload and anonymize external CSV/Excel files via the Anonymization Hub.
 
 **Workflow:**
-1. **Upload** — `.csv`, `.xlsx`, `.xls`; max 10,000 rows
+1. **Upload** accepts CSV and `.xlsx` with up to 10,000 rows. Legacy `.xls` requires `xlrd` in the backend environment. The default dependency set omits it.
 2. **Column Role Mapping** — Assign a privacy role to each column:
 
 | Role | Treatment |
 |------|-----------|
 | `direct_identifier` | **Dropped** from output (Name, SSN, Email, Phone) |
-| `quasi_identifier` | **Grouped** for k-anonymity (Age, Gender, ZIP) |
+| `quasi_identifier` | Used to form equivalence classes. Numeric values are bucketed into 10-unit ranges |
 | `free_text` | **Redacted** by Presidio HTTP AI engine |
 | `gps_lat` / `gps_lon` | **Generalized** to 1 decimal place |
 | `date` | **Truncated** to date-only |
 | `duration_seconds` | **Bucketized** into time ranges |
-| `sensitive` | Passed through (used in l-diversity enforcement) |
-| `ignore` | Passed through unchanged |
+| `sensitive` | Retained. Values in recognized PII columns go through redaction |
+| `ignore` | Retained. Values in recognized PII columns go through redaction |
 
 3. **Run Pipeline** — Set k-threshold; Celery job applies all transformations
 4. **View Results** — Inspect anonymized records in a paginated preview modal
@@ -255,7 +297,7 @@ Upload and anonymize external CSV/Excel files via the Anonymization Hub.
 Interactive privacy-budget demonstration at `/admin/datasets/$datasetId/synthetic-demo`.
 
 **What it does:**
-Applies formal ε-Differential Privacy mechanisms to each column independently and renders side-by-side Real vs. DP-Noised distribution charts using **IBM OpenDP**.
+Applies OpenDP noise mechanisms independently to eligible columns and shows side-by-side original and perturbed distributions.
 
 **Privacy Mechanisms (OpenDP):**
 
@@ -284,10 +326,7 @@ Survey Analytics workspace at `/admin/analytics/parquet` — DuckDB aggregates o
 
 ### 12. 🏠 Admin Dashboard
 
-Overview page at `/admin` showing real-time platform health:
-- Total surveys, total responses, active enumerators
-- Recent anonymization runs with live status
-- Fraud score summary & quick-access links
+The Operations Dashboard at `/admin` shows active surveys, total responses, and pending fraud reviews. The **Last Anonymized Run** card uses the linked response's submission date from the latest legacy anonymized record when available.
 
 ---
 
@@ -377,13 +416,13 @@ Project/
 │   │   │   │       ├── synthetic_clean_data.py← Reproducible clean response generator
 │   │   │   │       └── harness.py             ← Evaluation harness & metrics
 │   │   │   └── synthetic_demo/                ← OpenDP noise functions
-│   │   ├── models/                            ← SQLAlchemy ORM models
-│   │   └── main.py                            ← FastAPI app entry point
+│   │   └── models/                            ← SQLAlchemy ORM models
+│   ├── main.py                                ← FastAPI app entry point
 │   ├── scripts/
 │   │   └── evaluate_fraud_detection.py        ← Evaluation Harness CLI script
 │   ├── evaluation_reports/                    ← Generated evaluation JSON reports
-│   ├── tests/                                 ← pytest test suite (168 tests)
-│   ├── requirements.txt
+│   ├── tests/                                 ← pytest test suite
+│   ├── pyproject.toml                         ← Python dependencies
 │   └── .env                                   ← Environment variables
 │
 └── frontend/                                  ← React 19 Frontend
@@ -404,6 +443,17 @@ Project/
 ---
 
 ## 🔌 API Reference
+
+### Collectors and Public Surveys
+
+```
+POST   /api/surveys/{survey_id}/collectors          Create a collector
+GET    /api/surveys/{survey_id}/collectors          List collectors
+PATCH  /api/collectors/{collector_id}              Change status, expiry, or response limit
+DELETE /api/collectors/{collector_id}              Delete or close a collector
+GET    /api/public/surveys/{public_token}          Load a public survey
+POST   /api/public/surveys/{public_token}/responses Submit a public response
+```
 
 ### Fraud Detection
 ```
@@ -443,8 +493,10 @@ FastAPI API, Celery worker, MySQL, Redis, and Presidio services.
 # From the project root
 cp .env.example .env
 # Edit .env and replace every password and SECRET_KEY value.
-docker compose up --build -d
+docker compose up -d
 ```
+
+Compose builds the schema, API, worker, and frontend images from local source. MySQL, Redis, and Presidio use published images. Docker can still fetch base images during a build.
 
 Open `http://localhost:8080` (or the `APP_PORT` set in `.env`). The frontend
 proxies `/api` requests internally to the API container, so no frontend API URL
@@ -464,24 +516,21 @@ you deliberately want to erase that Docker data.
 ### 1. Backend Setup
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-
-uvicorn main:app --reload --port 8000
+uv sync
+uv run python -m app.schema_upgrade --register-presidio
+uv run uvicorn main:app --reload --port 8000
 ```
 
 ### 2. Start Celery Worker
 ```bash
-# In a second terminal, inside backend/ with venv activated
-celery -A app.celery_app worker --loglevel=info
+# In a second terminal, inside backend/
+uv run celery -A app.celery_app worker --loglevel=info
 ```
 
 ### 3. Run Fraud Evaluation Harness
 ```bash
 cd backend
-source .venv/bin/activate
-python scripts/evaluate_fraud_detection.py --survey-id 1 --injection-rate 0.1 --seed 42
+uv run python scripts/evaluate_fraud_detection.py --survey-id 1 --injection-rate 0.1 --seed 42
 ```
 
 ### 4. Add Sample Survey Responses
@@ -490,7 +539,7 @@ water-and-sanitation survey:
 
 ```bash
 cd backend
-uv run python scripts/add_sample_responses.py
+uv run python -m scripts.add_sample_responses
 ```
 
 Use `--count`, `--seed`, or `--survey-id` to customize the import. The script
@@ -510,24 +559,14 @@ pnpm build        # Production build in dist/
 
 ## 🧪 Running Tests
 
-### Backend Test Suite (168/168 Tests Passing — 100% Green)
-```bash
-cd backend
-source .venv/bin/activate
-python -m pytest tests/ -v
-```
+### Backend Test Suite
+Follow the [backend verification command](./backend/README.md#verification) to run pytest with a temporary database and analytics directory.
 
-| Test Module | Tests | What's Tested |
-|-------------|-------|---------------|
-| `test_noise_mechanism.py` | 27 | OpenDP Laplace & k-RR mechanisms |
-| `test_pii_engine.py` | 32 | Presidio PII redaction & consistency cache |
-| `test_anonymization_pipeline.py` | 25 | k-anonymity & l-diversity Celery pipeline |
-| `test_datasets_router.py` | 20 | External file upload, mapping & validation |
-| `test_features.py` | 6 | Z-score, GPS deviation, straightlining, Jaccard, peer deviation |
-| `test_model.py` | 1 | IsolationForest training & anomaly scoring |
-| `test_injectors.py` | 6 | Speeding, GPS teleport, straightlining, duplicate, peer deviation injectors |
-| `test_synthetic_clean_data.py` | 2 | Clean population generator & determinism checks |
-| `test_harness.py` | 1 | End-to-end evaluation harness pipeline |
+| Test location | Coverage |
+|---------------|----------|
+| [Router tests](./backend/tests/routers) | Collectors, public surveys, dataset upload and mapping, and Parquet analytics endpoints |
+| [Service tests](./backend/tests/services) | Fraud features, model training and evaluation, analytics export, upload parsing, redaction, generalization, and noise mechanisms |
+| [Survey anonymization tests](./backend/tests/test_anonymization_pipeline.py) and [dataset anonymization tests](./backend/tests/test_dataset_anonymization_pipeline.py) | Background anonymization stages for survey responses and external datasets |
 
 ---
 
@@ -544,4 +583,26 @@ python -m pytest tests/ -v
 
 ---
 
-*Built as a Final Year Project demonstrating privacy-engineering principles in a full-stack production application.*
+*Built as a final-year project demonstrating privacy engineering in a full-stack application.*
+
+## Workspace administration and controlled exports
+
+Platform administrators (legacy `admin` accounts without a workspace) create organizations from the **Organizations** section of the Operations dashboard and share the first administrator’s invitation code privately. The directory shows which organizations have an administrator. Tokens expire after 24 hours and can be redeemed once on the login page. Workspace administrators invite organization administrators or enumerators. Existing accounts and data remain together in the legacy workspace; new workspaces have isolated survey, dataset, response, analytics, and fraud access.
+
+Create a second administrator in each workspace to review exports. On a completed run, review the results and approve the eligible export; the creator cannot approve their own run. Changes to the eligible output invalidate approval. Mapping and threshold checks reduce disclosure risk but do not establish that every dataset is safe to publish; reviewers must assess the selected columns and intended recipients.
+
+Compose runs schema upgrades before starting API and worker containers. For manual deployment, stop old workers, back up the database, run `uv run python -m app.schema_upgrade --register-presidio` from `backend`, and start the updated API and workers together. Existing dataset runs without a mapping snapshot need a new run before export.
+
+## Offline collection and redaction review
+
+Enumerators can open surveys online to prepare them on their device, collect interviews without connectivity, and resume saved drafts after reopening. The dashboard indicates when the production application shell is ready for offline reopening. A production build served over HTTPS (or localhost) is required for that shell; the development server does not install it. GPS permission remains required.
+
+Completed interviews are stored in IndexedDB before any upload. The dashboard retries while open and offers **Sync now**. Server receipts make retries duplicate-safe, including lost acknowledgements and concurrent requests. A changed survey definition, closed collector, or rejected submission remains in the queue with an explanation; it is not silently discarded or merged. Reauthenticate with the original enumerator account when the session expires. Keep the device secure: offline records are browser-local data, and clearing site storage removes unsynced interviews. Public-link collection is not enabled offline.
+
+On completed anonymization runs, use **Review original and redacted data**. Review every row, flag an issue, mask an entire field, or exclude the row. Masking preserves the raw source and requires a subsequent review. Exclude a row if an unsafe field is used for anonymization grouping. Any review action invalidates prior export approval. Exclusions recheck the remaining groups against k/l thresholds. A different administrator still approves the exact release before download. Rows with automatic redaction failures or suppression remain ineligible even if marked reviewed. Review notes should not contain copied personal information.
+
+Before starting the updated backend, run `uv run python -m app.schema_upgrade` from `backend` to create the receipt, review, and audit tables. Compose runs that step automatically. Existing completed runs now require row review before export. Existing generated output is not automatically re-redacted.
+
+Targeted frontend reliability checks: from `frontend`, run `pnpm exec vitest run src/lib/offline.test.ts`. Backend regression tests cover retry conflicts, simultaneous retries, account boundaries, stale reviews, masking, and release gates.
+
+For a browser smoke test, build the frontend and run `uv run python tests/browser_support/server.py` from `backend`. This starts a local server with a temporary SQLite database and fictional data. Run `node frontend/tests/offline-review.e2e.mjs` from the repository root with Playwright and Chromium available. Set `PLAYWRIGHT_MODULE` to the Playwright module path if installed separately, and `CHROMIUM_EXECUTABLE` if Chromium is outside the default path.

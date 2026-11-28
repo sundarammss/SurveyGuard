@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User, FraudScore, Response, Survey
 from app.schemas import FraudScoreResponse, FraudUpdateRequest
-from app.auth import get_current_user, require_role
-from app.services.fraud_service import score_survey_responses
+from app.auth import require_role
+from app.workspace_access import require_survey, survey_ids
 
 router = APIRouter(prefix="/api/fraud", tags=["Fraud Detection"])
 
@@ -21,9 +21,7 @@ def trigger_fraud_scoring(
     admin: User = Depends(require_role("admin")),
 ):
     """Trigger fraud scoring for all responses in a survey (admin only)."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    require_survey(db, survey_id, admin)
     try:
         retrain_fraud_model.delay(survey_id)
         return {"message": f"Fraud model retraining task queued for survey {survey_id}"}
@@ -33,11 +31,12 @@ def trigger_fraud_scoring(
 
 @router.post("/retrain")
 def retrain_model_endpoint(
-    survey_id: Optional[int] = Query(None),
+    survey_id: int = Query(...),
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
-    """Manually trigger Celery retraining task for IsolationForest model."""
+    """Manually trigger Celery retraining for a survey in the workspace."""
+    require_survey(db, survey_id, admin)
     try:
         task = retrain_fraud_model.delay(survey_id)
         return {"message": "Retraining task queued", "task_id": task.id, "survey_id": survey_id}
@@ -57,8 +56,9 @@ def list_fraud_scores(
     query = (
         db.query(FraudScore, User.name, Survey.title)
         .join(Response, FraudScore.response_id == Response.id)
-        .join(User, Response.enumerator_id == User.id)
+        .outerjoin(User, Response.enumerator_id == User.id)
         .join(Survey, Response.survey_id == Survey.id)
+        .filter(Survey.workspace_id == admin.workspace_id)
     )
     if survey_id:
         query = query.filter(Response.survey_id == survey_id)
@@ -81,14 +81,15 @@ def list_fraud_scores(
 def get_fraud_score(
     score_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Get a single fraud score detail."""
     row = (
         db.query(FraudScore, User.name, Survey.title)
         .join(Response, FraudScore.response_id == Response.id)
-        .join(User, Response.enumerator_id == User.id)
+        .outerjoin(User, Response.enumerator_id == User.id)
         .join(Survey, Response.survey_id == Survey.id)
+        .filter(Survey.workspace_id == admin.workspace_id)
         .filter(FraudScore.id == score_id)
         .first()
     )
@@ -112,7 +113,9 @@ def update_fraud_status(
     valid_statuses = ["pending", "reviewed", "confirmed_fraud", "dismissed"]
     if body.status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
-    fs = db.query(FraudScore).filter(FraudScore.id == score_id).first()
+    fs = db.query(FraudScore).join(Response, Response.id == FraudScore.response_id).filter(
+        FraudScore.id == score_id, Response.survey_id.in_(survey_ids(admin)),
+    ).first()
     if not fs:
         raise HTTPException(status_code=404, detail="Fraud score not found")
     fs.status = body.status
@@ -122,8 +125,9 @@ def update_fraud_status(
     row = (
         db.query(FraudScore, User.name, Survey.title)
         .join(Response, FraudScore.response_id == Response.id)
-        .join(User, Response.enumerator_id == User.id)
+        .outerjoin(User, Response.enumerator_id == User.id)
         .join(Survey, Response.survey_id == Survey.id)
+        .filter(Survey.workspace_id == admin.workspace_id)
         .filter(FraudScore.id == score_id)
         .first()
     )
@@ -144,6 +148,7 @@ def fraud_summary(
         db.query(User.name, FraudScore.score)
         .join(Response, FraudScore.response_id == Response.id)
         .join(User, Response.enumerator_id == User.id)
+        .filter(Response.survey_id.in_(survey_ids(admin)))
         .all()
     )
     distribution: dict[str, list[float]] = {}

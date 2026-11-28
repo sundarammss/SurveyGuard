@@ -1,8 +1,9 @@
+import { ReleaseActions } from '@/components/ReleaseActions'
 /**
  * /admin/anonymization/$surveyId
  *
  * Admin-only page (guarded by the parent admin.tsx layout).
- * 
+ *
  * Features:
  *  1. Automatic state restoration on tab switch (loads latest run for survey).
  *  2. Start-run form (k_threshold + optional l_diversity_threshold).
@@ -26,7 +27,6 @@ import {
   ChevronLeft,
   ChevronRight,
   AlertOctagon,
-  Download,
 } from 'lucide-react'
 import { Header } from '@/components/layout/Header'
 import { PageContainer } from '@/components/layout/PageContainer'
@@ -710,27 +710,7 @@ function AnonymizationPage() {
                     transition={{ delay: 0.15 }}
                   >
                     <Card title="Anonymized Results" className="p-6">
-                      <div className="flex items-center justify-between mb-4 pb-3 border-b border-[var(--color-border)]">
-                        <span className="text-xs text-[var(--color-text-secondary)]">Export privacy-preserved survey release</span>
-                        <div className="flex space-x-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => window.open(`/api/anonymization-runs/${run.id}/download?format=csv`, '_blank')}
-                          >
-                            <Download className="w-4 h-4 mr-1.5" />
-                            Download CSV
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => window.open(`/api/anonymization-runs/${run.id}/download?format=json`, '_blank')}
-                          >
-                            <Download className="w-4 h-4 mr-1.5" />
-                            Download JSON
-                          </Button>
-                        </div>
-                      </div>
+                      <ReleaseActions runId={run.id} />
                       <ResultsTable runId={run.id} />
                     </Card>
                   </motion.div>

@@ -19,19 +19,22 @@ import csv
 import io
 import json
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response as FAResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth import require_role, get_current_user
 from app.config import get_settings
+from app.workspace_access import require_dataset, require_survey, scoped_runs
 from app.database import get_db
 from app.models import (
     AnonymizationRun,
+    AnonymizationDownloadEvent,
+    AnonymizationReleaseApproval,
     AnonymizedRecord,
     AnonymizedResponse,
     Response,
@@ -41,6 +44,8 @@ from app.models import (
 from app.schemas import AnonymizedRecordResponse
 from app.services.anonymization_service import anonymize_responses
 from app.services.anonymization.tasks import start_anonymization_run
+from app.services.anonymization.review import review_summary
+from app.services.anonymization.release import release_candidate, validate_mapping_outputs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Anonymization"])
@@ -54,7 +59,7 @@ settings = get_settings()
 
 class AnonymizationRunRequest(BaseModel):
     k_threshold: int = 3
-    l_diversity_threshold: Optional[int] = None
+    l_diversity_threshold: Optional[int] = Field(default=None, ge=2)
 
 
 class AnonymizationRunResponse(BaseModel):
@@ -135,9 +140,7 @@ def create_anonymization_run(
     Returns 202 Accepted immediately; poll GET /anonymization-runs/{run_id}
     for progress.
     """
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
 
     response_count = db.query(Response).filter(Response.survey_id == survey_id).count()
     if response_count == 0:
@@ -213,11 +216,9 @@ def create_dataset_anonymization_run(
     admin: User = Depends(require_role("admin")),
 ) -> JSONResponse:
     """Kick off a new asynchronous anonymization run for an uploaded dataset (admin only)."""
-    from app.models.dataset import UploadedDataset, DatasetColumnMapping
+    from app.models.dataset import DatasetColumnMapping
 
-    dataset = db.query(UploadedDataset).filter(UploadedDataset.id == dataset_id).first()
-    if not dataset:
-        raise HTTPException(status_code=404, detail="UploadedDataset not found")
+    dataset = require_dataset(db, dataset_id, admin)
 
     if dataset.status != "ready":
         raise HTTPException(
@@ -225,19 +226,20 @@ def create_dataset_anonymization_run(
             detail=f"Dataset is in status '{dataset.status}' — must be 'ready' (column mapping completed) to anonymize",
         )
 
-    qi_count = (
-        db.query(DatasetColumnMapping)
-        .filter(
-            DatasetColumnMapping.dataset_id == dataset_id,
-            DatasetColumnMapping.role == "quasi_identifier",
-        )
-        .count()
-    )
-    if qi_count == 0:
+    mapping = dict(db.query(DatasetColumnMapping.column_name, DatasetColumnMapping.role).filter(
+        DatasetColumnMapping.dataset_id == dataset_id,
+    ).all())
+    try:
+        validate_mapping_outputs(mapping)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if "quasi_identifier" not in mapping.values():
         raise HTTPException(
             status_code=422,
             detail="Dataset must have at least one column mapped as 'quasi_identifier' for k-anonymity grouping",
         )
+    if body.l_diversity_threshold is not None and "sensitive" not in mapping.values():
+        raise HTTPException(status_code=422, detail="Map a sensitive column before enabling l-diversity")
 
     if body.k_threshold < 2:
         raise HTTPException(
@@ -249,6 +251,7 @@ def create_dataset_anonymization_run(
         survey_id=None,
         source_type="uploaded_dataset",
         dataset_id=dataset_id,
+        dataset_mapping_json=json.dumps(mapping, sort_keys=True),
         status="queued",
         k_threshold=body.k_threshold,
         l_diversity_threshold=body.l_diversity_threshold,
@@ -304,7 +307,7 @@ def get_survey_anonymization_runs(
 ) -> list[dict]:
     """Get all anonymization runs for a survey, ordered by newest first."""
     runs = (
-        db.query(AnonymizationRun)
+        scoped_runs(db, admin)
         .filter(AnonymizationRun.survey_id == survey_id)
         .order_by(AnonymizationRun.id.desc())
         .all()
@@ -342,7 +345,7 @@ def get_latest_survey_anonymization_run(
 ) -> dict:
     """Get the latest anonymization run for a survey."""
     run = (
-        db.query(AnonymizationRun)
+        scoped_runs(db, admin)
         .filter(AnonymizationRun.survey_id == survey_id)
         .order_by(AnonymizationRun.id.desc())
         .first()
@@ -381,7 +384,7 @@ def get_all_anonymization_runs(
     admin: User = Depends(require_role("admin")),
 ) -> list[dict]:
     """Get all anonymization runs across all surveys (admin only)."""
-    query = db.query(AnonymizationRun)
+    query = scoped_runs(db, admin)
     if status:
         query = query.filter(AnonymizationRun.status == status)
     runs = query.order_by(AnonymizationRun.id.desc()).limit(limit).all()
@@ -413,25 +416,33 @@ def get_all_anonymization_runs(
 
 @router.get("/anonymization-runs/redis-queue")
 def inspect_redis_queue(
+    db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ) -> dict:
     """Inspect Redis queue and active run keys directly."""
     try:
         r = _redis_client()
-        celery_queue_length = r.llen("celery")
-        keys = r.keys("anon_run:*")
-        active_set = list(r.smembers("anon_runs:active")) if r.exists("anon_runs:active") else []
+        run_ids = {str(run_id) for (run_id,) in scoped_runs(db, admin).with_entities(
+            AnonymizationRun.id,
+        ).filter(AnonymizationRun.status.in_(("running", "queued")))}
+        active_set = sorted(run_ids & r.smembers("anon_runs:active"))
+        keys = [
+            f"anon_run:{run_id}:{field}" for run_id in sorted(run_ids)
+            for field in ("status", "processed")
+        ]
+        celery_queue_length = len(active_set)
 
         redis_data = []
         for key in keys:
             val = r.get(key)
-            redis_data.append({"key": key, "value": val})
+            if val is not None:
+                redis_data.append({"key": key, "value": val})
 
         return {
             "status": "connected",
             "celery_queue_length": celery_queue_length,
             "active_run_ids": active_set,
-            "redis_keys_count": len(keys),
+            "redis_keys_count": len(redis_data),
             "keys": redis_data,
         }
     except Exception as e:
@@ -456,7 +467,7 @@ def get_anonymization_run(
     While the run is in status 'running', the processed_records field is read
     live from Redis (falls back to DB value if the Redis key is missing).
     """
-    run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).first()
+    run = scoped_runs(db, admin).filter(AnonymizationRun.id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="AnonymizationRun not found")
 
@@ -496,7 +507,7 @@ def get_anonymization_results(
 
     Includes `redaction_failed_count` so admins can spot Presidio outages.
     """
-    run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).first()
+    run = scoped_runs(db, admin).filter(AnonymizationRun.id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="AnonymizationRun not found")
 
@@ -549,54 +560,111 @@ def get_anonymization_results(
 @router.get("/anonymization-runs/{run_id}/download")
 def download_anonymization_results(
     run_id: int,
-    format: str = Query("csv"),
+    format: Literal["csv", "json"] = Query("csv"),
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
-    """Download anonymized results for a run as CSV or JSON file."""
-    run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).first()
-    if not run:
-        raise HTTPException(status_code=404, detail="AnonymizationRun not found")
+    """Download and audit the currently approved rows of a completed run."""
+    if format not in ("csv", "json"):
+        raise HTTPException(status_code=422, detail="Choose csv or json")
+    run = _release_run(db, run_id, admin, lock=True)
+    payloads, fingerprint = release_candidate(db, run)
+    approval = db.get(AnonymizationReleaseApproval, run_id)
+    if not review_summary(db, run.id)["complete"]:
+        raise HTTPException(status_code=409, detail="Complete redaction review before downloading")
+    if not payloads or not approval or approval.fingerprint != fingerprint:
+        raise HTTPException(status_code=409, detail="Review and approve the eligible rows before downloading")
 
-    rows = (
-        db.query(AnonymizedResponse)
-        .filter(AnonymizedResponse.run_id == run_id)
-        .all()
-    )
-    if not rows:
-        raise HTTPException(status_code=404, detail="No anonymized records found for this run")
-
-    payloads = [json.loads(r.anonymized_payload) for r in rows]
-
-    if format.lower() == "json":
+    if format == "json":
         content = json.dumps(payloads, indent=2)
-        filename = f"anonymized_run_{run_id}.json"
-        return FAResponse(
-            content=content,
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
+        media_type = "application/json"
     else:
         output = io.StringIO()
-        if payloads:
-            all_keys = []
-            for p in payloads:
-                for k in p.keys():
-                    if k not in all_keys:
-                        all_keys.append(k)
-            
-            writer = csv.DictWriter(output, fieldnames=all_keys)
-            writer.writeheader()
-            for p in payloads:
-                writer.writerow({k: p.get(k, "") for k in all_keys})
-        
-        filename = f"anonymized_run_{run_id}.csv"
-        return FAResponse(
-            content=output.getvalue(),
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
+        keys = list(dict.fromkeys(key for payload in payloads for key in payload))
+        writer = csv.writer(output)
+        writer.writerow([_csv_cell(key) for key in keys])
+        for payload in payloads:
+            writer.writerow([_csv_cell(payload.get(key, "")) for key in keys])
+        content = output.getvalue()
+        media_type = "text/csv"
 
+    db.add(AnonymizationDownloadEvent(
+        run_id=run_id, downloaded_by=admin.id, fingerprint=fingerprint,
+        file_format=format, row_count=len(payloads),
+    ))
+    db.commit()
+    return FAResponse(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="anonymized_run_{run_id}.{format}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _csv_cell(value):
+    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@"))):
+        return "'" + value
+    return value
+
+
+def _release_run(db: Session, run_id: int, user: User, *, lock: bool = False) -> AnonymizationRun:
+    query = scoped_runs(db, user).filter(AnonymizationRun.id == run_id)
+    run = (query.with_for_update() if lock else query).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Anonymization run not found")
+    if run.status != "completed":
+        raise HTTPException(status_code=409, detail="Only completed runs can be released")
+    return run
+
+
+class ReleaseReview(BaseModel):
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/anonymization-runs/{run_id}/release")
+def get_release_status(
+    run_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+) -> dict:
+    run = _release_run(db, run_id, admin)
+    payloads, fingerprint = release_candidate(db, run)
+    approval = db.get(AnonymizationReleaseApproval, run_id)
+    return {
+        "review": review_summary(db, run.id),
+        "eligible_rows": len(payloads),
+        "fingerprint": fingerprint,
+        "approved": bool(payloads and approval and approval.fingerprint == fingerprint),
+        "can_approve": admin.id != run.created_by,
+    }
+
+
+@router.post("/anonymization-runs/{run_id}/release/approve")
+def approve_release(
+    run_id: int,
+    body: ReleaseReview,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+) -> dict:
+    run = _release_run(db, run_id, admin, lock=True)
+    if admin.id == run.created_by:
+        raise HTTPException(status_code=403, detail="A different administrator must review this release")
+    if not review_summary(db, run.id)["complete"]:
+        raise HTTPException(status_code=409, detail="Complete redaction review before export approval")
+    payloads, fingerprint = release_candidate(db, run)
+    if not payloads or body.fingerprint != fingerprint:
+        raise HTTPException(status_code=409, detail="No eligible rows or the release changed. Refresh the review.")
+    approval = db.get(AnonymizationReleaseApproval, run_id)
+    if approval is None or approval.fingerprint != fingerprint:
+        from datetime import datetime, timezone
+        db.merge(AnonymizationReleaseApproval(
+            run_id=run_id, approved_by=admin.id, fingerprint=fingerprint,
+            approved_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+    return {"approved": True}
 
 @router.get("/surveys/{survey_id}/anonymized/download")
 def download_survey_anonymized(
@@ -607,7 +675,7 @@ def download_survey_anonymized(
 ):
     """Download the latest completed anonymized release for a survey."""
     latest_run = (
-        db.query(AnonymizationRun)
+        scoped_runs(db, admin)
         .filter(
             AnonymizationRun.survey_id == survey_id,
             AnonymizationRun.status == "completed",
@@ -637,9 +705,7 @@ def anonymize_survey(
     admin: User = Depends(require_role("admin")),
 ):
     """Legacy: Generate anonymized release of survey responses synchronously (admin only)."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
     try:
         result = anonymize_responses(survey_id, db)
         return result
@@ -651,9 +717,10 @@ def anonymize_survey(
 def get_anonymized_records(
     survey_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_role("admin")),
 ):
     """Legacy: Get legacy anonymized records for a survey."""
+    require_survey(db, survey_id, admin)
     records = (
         db.query(AnonymizedRecord)
         .join(Response, AnonymizedRecord.response_id == Response.id)
@@ -670,6 +737,7 @@ def get_raw_responses(
     admin: User = Depends(require_role("admin")),
 ):
     """Get raw response data (admin, labeled restricted)."""
+    require_survey(db, survey_id, admin)
     responses = db.query(Response).filter(Response.survey_id == survey_id).all()
     return {
         "access_level": "restricted",
@@ -702,9 +770,7 @@ def anonymize_diff(
     admin: User = Depends(require_role("admin")),
 ):
     """Read-only before/after comparison for anonymization."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
 
     responses = db.query(Response).filter(Response.survey_id == survey_id).all()
     if not responses:

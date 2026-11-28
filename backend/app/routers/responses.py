@@ -1,10 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from hashlib import sha256
+from app.models import SubmissionReceipt
+from app.submission_identity import survey_fingerprint
 
+from app.workspace_access import require_survey, survey_ids
 from app.database import get_db
 from app.models import User, Survey, Response, Answer, Question, SurveyCollector
 from app.schemas import (
-    ResponseSubmission, ResponseResponse, ResponseDetail, AnswerResponse,
+    PublicResponseSubmission, ResponseSubmission, ResponseResponse, ResponseDetail, AnswerResponse,
 )
 from app.auth import get_current_user, require_role
 
@@ -16,6 +21,22 @@ from app.services.fraud_detection.tasks import score_new_response
 from app.services.analytics.service import add_outbox_row
 
 
+def validate_submission_questions(
+    db: Session, survey_id: int, body: ResponseSubmission | PublicResponseSubmission,
+) -> None:
+    answer_ids = [answer.question_id for answer in body.answers]
+    if len(answer_ids) != len(set(answer_ids)):
+        raise HTTPException(status_code=422, detail="Each question may have only one answer")
+    submitted_ids = set(answer_ids) | {timing.question_id for timing in body.question_timings or []}
+    if not submitted_ids:
+        return
+    valid_ids = {question_id for (question_id,) in db.query(Question.id).filter(
+        Question.survey_id == survey_id, Question.id.in_(submitted_ids),
+    )}
+    if submitted_ids != valid_ids:
+        raise HTTPException(status_code=422, detail="Submission contains a question outside this survey")
+
+
 @router.post("/surveys/{survey_id}/responses", response_model=ResponseResponse, status_code=status.HTTP_201_CREATED)
 def submit_response(
     survey_id: int,
@@ -24,9 +45,27 @@ def submit_response(
     current_user: User = Depends(get_current_user),
 ):
     """Submit a survey response with answers and paradata."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, current_user)
+    if body.collected_by is not None and body.collected_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Sign in as the enumerator who collected this interview")
+    digest = sha256(body.model_dump_json().encode()).hexdigest()
+    receipt_key = (current_user.id, str(body.submission_id))
+
+    def replay(receipt):
+        if receipt.survey_id != survey_id or receipt.payload_hash != digest:
+            raise HTTPException(status_code=409, detail="Submission ID was already used with different contents")
+        saved = db.get(Response, receipt.response_id)
+        result = ResponseResponse.model_validate(saved)
+        result.enumerator_name = current_user.name
+        return result
+
+    if body.submission_id:
+        receipt = db.get(SubmissionReceipt, receipt_key)
+        if receipt:
+            return replay(receipt)
+    if body.definition_fingerprint and body.definition_fingerprint != survey_fingerprint(survey):
+        raise HTTPException(status_code=409, detail="Survey changed since this interview was prepared. Keep this interview and contact your administrator.")
+
     if not survey.is_active:
         raise HTTPException(status_code=400, detail="Survey is not active")
 
@@ -52,6 +91,7 @@ def submit_response(
             )
 
 
+    validate_submission_questions(db, survey_id, body)
     timings_json = json.dumps([t.model_dump() for t in body.question_timings]) if body.question_timings else None
 
     response = Response(
@@ -87,7 +127,19 @@ def submit_response(
     # separate, retryable background step driven by this row).
     add_outbox_row(db, response.id, survey_id)
 
-    db.commit()
+    if body.submission_id:
+        db.add(SubmissionReceipt(
+            user_id=current_user.id, submission_id=str(body.submission_id),
+            survey_id=survey_id, payload_hash=digest, response_id=response.id,
+        ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        receipt = db.get(SubmissionReceipt, receipt_key) if body.submission_id else None
+        if receipt:
+            return replay(receipt)
+        raise
     db.refresh(response)
 
     # Asynchronous background fraud scoring
@@ -128,7 +180,7 @@ def list_responses(
 
     Uses LEFT JOIN so public-link responses (enumerator_id=NULL) are included.
     """
-    from sqlalchemy import outerjoin
+    require_survey(db, survey_id, admin)
     rows = (
         db.query(Response, User.name)
         .outerjoin(User, Response.enumerator_id == User.id)
@@ -150,7 +202,12 @@ def get_response_detail(
     current_user: User = Depends(get_current_user),
 ):
     """Get response detail with answers and question text."""
-    response = db.query(Response).filter(Response.id == response_id).first()
+    query = db.query(Response).filter(
+        Response.id == response_id, Response.survey_id.in_(survey_ids(current_user)),
+    )
+    if current_user.role not in ("admin", "organization"):
+        query = query.filter(Response.enumerator_id == current_user.id)
+    response = query.first()
     if not response:
         raise HTTPException(status_code=404, detail="Response not found")
 

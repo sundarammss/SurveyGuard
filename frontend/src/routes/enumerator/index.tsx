@@ -4,7 +4,8 @@ import { PageContainer } from '@/components/layout/PageContainer'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { ClipboardList } from 'lucide-react'
-import { useSurveys } from '@/lib/queries'
+import { useOfflineSurveys } from '@/lib/offline-hooks'
+import { SyncPanel } from '@/components/SyncPanel'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 
 export const Route = createFileRoute('/enumerator/')({
@@ -12,12 +13,13 @@ export const Route = createFileRoute('/enumerator/')({
 })
 
 function EnumeratorDashboard() {
-  const { data: surveys, isLoading } = useSurveys()
+  const { data: surveys, isLoading } = useOfflineSurveys()
 
   return (
     <>
       <Header kicker="Field operations" title="My Assigned Surveys" />
       <PageContainer>
+        <SyncPanel />
         {isLoading ? (
           <div className="flex justify-center py-20"><LoadingSpinner /></div>
         ) : (

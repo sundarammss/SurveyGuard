@@ -43,7 +43,7 @@ function EnumeratorLayoutContent() {
         } min-h-screen transition-all duration-300 min-w-0 overflow-x-hidden`}
       >
         <div className="bg-[var(--color-warning-muted)] text-[var(--color-warning)] p-2 text-center text-sm border-b border-[var(--color-warning)]">
-          Note: This desktop interface is a stand-in for a field mobile app in production.
+          Field collection: prepare surveys online, then collect offline and sync from your dashboard.
         </div>
         <Outlet />
       </main>

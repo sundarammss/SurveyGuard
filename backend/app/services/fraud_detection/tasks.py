@@ -9,7 +9,7 @@ from typing import Optional
 
 from app.celery_app import celery_app
 from app.database import SessionLocal
-from app.models import Response, FraudScore
+from app.models import Response, FraudScore, Survey
 from app.services.fraud_detection.features import (
     duration_zscore,
     gps_deviation,
@@ -44,7 +44,7 @@ def score_new_response(self, response_id: int) -> None:
         survey_id = response.survey_id
 
         # Try to load existing model
-        model = load_model(survey_id)
+        model = load_model(survey_id, allow_global_fallback=response.survey.workspace_id is None)
 
         # Build feature matrix for this single response
         df = build_feature_matrix([response], db)
@@ -102,6 +102,8 @@ def retrain_fraud_model(self, survey_id: Optional[int] = None) -> None:
         query = db.query(Response)
         if survey_id is not None:
             query = query.filter(Response.survey_id == survey_id)
+        else:
+            query = query.join(Survey).filter(Survey.workspace_id.is_(None))
         responses = query.all()
 
         if not responses:

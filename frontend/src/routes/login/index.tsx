@@ -1,6 +1,10 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { motion } from 'motion/react'
 import { ArrowRight } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import { api } from '@/lib/api'
+import { Button } from '@/components/ui/Button'
+import { Input } from '@/components/ui/Input'
 
 export const Route = createFileRoute('/login/')({
   component: LoginPortalSelector,
@@ -29,11 +33,17 @@ const PORTALS = [
     title: 'Enumerator',
     kicker: 'Field app',
     description:
-      'Pick up assigned surveys, collect responses with GPS and paradata, and sync when the network allows.',
+      'Collect field survey responses with GPS and interview timing.',
   },
 ] as const
 
 function LoginPortalSelector() {
+  const accept = useMutation({
+    mutationFn: (form: FormData) => api.post<{ email: string; role: 'organization' | 'enumerator' }>(
+      '/api/workspaces/invitations/accept',
+      { name: form.get('name'), token: form.get('token'), password: form.get('password') },
+    ),
+  })
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -82,9 +92,26 @@ function LoginPortalSelector() {
         ))}
       </div>
 
-      <p className="mt-5 text-center font-mono text-[9px] uppercase tracking-[0.2em] text-text-muted">
-        Access is role-scoped · all sign-ins are audit-logged
-      </p>
+      <details className="mt-5 rounded-lg border border-border p-4">
+        <summary className="cursor-pointer text-sm font-medium">Accept a workspace invitation</summary>
+        {accept.data ? (
+          <p role="status" className="mt-3 text-sm">
+            Account created for {accept.data.email}.{' '}
+            <Link className="underline" to={accept.data.role === 'organization' ? '/login/organization' : '/login/enumerator'}>Sign in</Link>
+          </p>
+        ) : (
+          <form className="mt-3 space-y-3" onSubmit={(event) => {
+            event.preventDefault()
+            accept.mutate(new FormData(event.currentTarget))
+          }}>
+            <Input id="invite-token" name="token" label="Invitation code" autoComplete="off" required />
+            <Input id="invite-name" name="name" label="Name" autoComplete="name" required />
+            <Input id="invite-password" name="password" label="Password" type="password" autoComplete="new-password" minLength={12} maxLength={72} required />
+            <Button type="submit" disabled={accept.isPending}>Accept invitation</Button>
+            {accept.isError && <p role="alert" className="text-danger">{accept.error.message}</p>}
+          </form>
+        )}
+      </details>
     </motion.div>
   )
 }

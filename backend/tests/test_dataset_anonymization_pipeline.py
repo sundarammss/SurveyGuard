@@ -72,7 +72,9 @@ def client(db_session, admin_user):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user
 
-    with TestClient(app) as c:
+    with patch("celery.app.task.Task.apply_async"), \
+         patch("app.routers.anonymization._redis_client"), \
+         TestClient(app) as c:
         yield c
 
     app.dependency_overrides.clear()

@@ -1,3 +1,4 @@
+import { ReleaseActions } from '@/components/ReleaseActions'
 import { useState } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { Header } from '@/components/layout/Header'
@@ -20,7 +21,6 @@ import {
   Trash2,
   AlertTriangle,
   Eye,
-  Download,
   Lock,
   ArrowRight,
   Database,
@@ -561,17 +561,7 @@ function ExternalDatasetsTab() {
                     </Button>
                   )}
 
-                  {item.status === 'ready' && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => window.open(`/api/datasets/${item.id}/anonymized/download?format=csv`, '_blank')}
-                      title="Download Anonymized Release"
-                    >
-                      <Download className="w-4 h-4 mr-1" />
-                      Download
-                    </Button>
-                  )}
+
 
                   {item.status !== 'purged' && (
                     <Link
@@ -762,27 +752,7 @@ function ExternalDatasetsTab() {
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
           {runResults ? (
             <div>
-              <div className="flex items-center justify-between bg-[var(--color-bg-tertiary)] p-3 rounded-lg border border-[var(--color-border)] mb-3">
-                <span className="text-xs font-medium text-[var(--color-text-primary)]">Download Anonymized Release</span>
-                <div className="flex space-x-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => window.open(`/api/anonymization-runs/${viewRunId}/download?format=csv`, '_blank')}
-                  >
-                    <Download className="w-3.5 h-3.5 mr-1" />
-                    CSV
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => window.open(`/api/anonymization-runs/${viewRunId}/download?format=json`, '_blank')}
-                  >
-                    <Download className="w-3.5 h-3.5 mr-1" />
-                    JSON
-                  </Button>
-                </div>
-              </div>
+              {viewRunId && <ReleaseActions runId={viewRunId} />}
 
               <div className="text-xs text-[var(--color-text-secondary)] mb-3 flex justify-between">
                 <span>Total Anonymized Records: <strong>{runResults.total}</strong></span>

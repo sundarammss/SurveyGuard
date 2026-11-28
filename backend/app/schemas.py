@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from uuid import UUID
 
 
 # --- Auth ---
@@ -14,6 +15,7 @@ class UserResponse(BaseModel):
     name: str
     email: str
     role: str
+    workspace_id: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -71,6 +73,7 @@ class BranchRuleResponse(BaseModel):
 
 
 class SurveyDetail(SurveyResponse):
+    definition_fingerprint: Optional[str] = None
     questions: list[QuestionResponse] = []
     branch_rules: list[BranchRuleResponse] = []
 
@@ -88,6 +91,9 @@ class QuestionTimingInput(BaseModel):
 
 
 class ResponseSubmission(BaseModel):
+    submission_id: Optional[UUID] = None
+    collected_by: Optional[int] = None
+    definition_fingerprint: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     duration_seconds: Optional[float] = None
     gps_lat: Optional[float] = None
     gps_lng: Optional[float] = None

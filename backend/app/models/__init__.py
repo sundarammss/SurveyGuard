@@ -10,6 +10,23 @@ from app.models.dataset import UploadedDataset, UploadedDatasetRow, DatasetColum
 from app.models.analytics import AnalyticsOutbox
 
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(120), nullable=False)
+
+
+class WorkspaceInvitation(Base):
+    __tablename__ = "workspace_invitations"
+
+    token_digest = Column(String(64), primary_key=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
+    email = Column(String(255), nullable=False)
+    role = Column(String(50), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+
+
 class SurveyCollector(Base):
     """A collection channel for a survey.
 
@@ -46,6 +63,7 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(String(50), nullable=False, default="enumerator")  # 'admin' | 'enumerator'
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
 
     surveys_created = relationship("Survey", back_populates="creator")
     responses = relationship("Response", back_populates="enumerator")
@@ -60,6 +78,7 @@ class Survey(Base):
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     is_active = Column(Boolean, default=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
 
     creator = relationship("User", back_populates="surveys_created")
     questions = relationship("Question", back_populates="survey", cascade="all, delete-orphan", order_by="Question.order")
@@ -178,6 +197,7 @@ class AnonymizationRun(Base):
         String(50), nullable=False, default="survey_response"
     )  # 'survey_response' | 'uploaded_dataset'
     dataset_id = Column(Integer, ForeignKey("uploaded_datasets.id"), nullable=True)
+    dataset_mapping_json = Column(Text, nullable=True)
     status = Column(
         String(50), nullable=False, default="queued"
     )  # queued | running | completed | failed
@@ -234,3 +254,54 @@ class AnonymizedResponse(Base):
 
     run = relationship("AnonymizationRun", back_populates="anonymized_responses")
     original_response = relationship("Response")
+
+
+class AnonymizationReleaseApproval(Base):
+    __tablename__ = "anonymization_release_approvals"
+
+    run_id = Column(Integer, ForeignKey("anonymization_runs.id"), primary_key=True)
+    approved_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    approved_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class AnonymizationDownloadEvent(Base):
+    __tablename__ = "anonymization_download_events"
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey("anonymization_runs.id"), nullable=False, index=True)
+    downloaded_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    file_format = Column(String(4), nullable=False)
+    row_count = Column(Integer, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class SubmissionReceipt(Base):
+    __tablename__ = "submission_receipts"
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    submission_id = Column(String(36), primary_key=True)
+    survey_id = Column(Integer, ForeignKey("surveys.id"), nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    response_id = Column(Integer, ForeignKey("responses.id"), nullable=False)
+
+
+class RedactionReview(Base):
+    __tablename__ = "redaction_reviews"
+    row_id = Column(Integer, ForeignKey("anonymized_responses.id"), primary_key=True)
+    status = Column(String(20), nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    reviewed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+
+class RedactionReviewEvent(Base):
+    __tablename__ = "redaction_review_events"
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey("anonymization_runs.id"), nullable=False, index=True)
+    row_id = Column(Integer, ForeignKey("anonymized_responses.id"), nullable=False)
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    action = Column(String(20), nullable=False)
+    reason = Column(Text, nullable=False)
+    before_hash = Column(String(64), nullable=False)
+    after_hash = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

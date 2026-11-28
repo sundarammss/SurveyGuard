@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card'
 import { ClipboardList, Users, ShieldAlert, Lock } from 'lucide-react'
 import { useDashboardStats } from '@/lib/queries'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
+import { WorkspacePanel } from '@/components/WorkspacePanel'
 
 export const Route = createFileRoute('/admin/')({
   component: AdminDashboard,
@@ -48,6 +49,7 @@ function AdminDashboard() {
             </Card>
           ))}
         </div>
+        <WorkspacePanel />
       </PageContainer>
     </>
   )

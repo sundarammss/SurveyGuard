@@ -80,6 +80,7 @@ def build_feature_matrix(responses: list[Response], session: Session) -> pd.Data
             session,
             response_id=resp.id,
             population_responses=responses,
+            survey_id=resp.survey_id,
         )
 
         # 2. gps_deviation
@@ -167,12 +168,12 @@ def save_model(model: IsolationForest, survey_id: Optional[int] = None) -> str:
     return path
 
 
-def load_model(survey_id: Optional[int] = None) -> Optional[IsolationForest]:
+def load_model(survey_id: Optional[int] = None, *, allow_global_fallback: bool = True) -> Optional[IsolationForest]:
     """Load trained model from disk."""
     path = _get_model_path(survey_id)
     if not os.path.exists(path):
         # Try global model if survey-specific model doesn't exist
-        if survey_id is not None:
+        if survey_id is not None and allow_global_fallback:
             path = _get_model_path(None)
             if not os.path.exists(path):
                 return None

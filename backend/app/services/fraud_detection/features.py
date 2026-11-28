@@ -8,7 +8,7 @@ from typing import Optional, Union, Any
 import numpy as np
 from sqlalchemy.orm import Session
 
-from app.models import Response, Answer, Question
+from app.models import Response, Answer, Question, Survey
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -29,6 +29,7 @@ def duration_zscore(
     session: Optional[Session] = None,
     response_id: Optional[int] = None,
     population_responses: Optional[list[Any]] = None,
+    survey_id: int | None = None,
 ) -> tuple[Optional[float], bool]:
     """Compute z-score of total response duration against enumerator's own history.
 
@@ -48,12 +49,13 @@ def duration_zscore(
     global_durations = []
 
     if session is not None:
+        duration_query = session.query(Response.total_duration_ms, Response.duration_seconds)
+        if survey_id is not None:
+            workspace_id = session.query(Survey.workspace_id).filter(Survey.id == survey_id).scalar()
+            duration_query = duration_query.join(Survey).filter(Survey.workspace_id == workspace_id)
         # Only query enumerator-specific history when we have a real enumerator
         if enumerator_id is not None:
-            enum_query = (
-                session.query(Response.total_duration_ms, Response.duration_seconds)
-                .filter(Response.enumerator_id == enumerator_id)
-            )
+            enum_query = duration_query.filter(Response.enumerator_id == enumerator_id)
             if response_id is not None:
                 enum_query = enum_query.filter(Response.id != response_id)
             for row in enum_query.all():
@@ -62,7 +64,7 @@ def duration_zscore(
                 elif row.duration_seconds is not None:
                     enum_durations.append(float(row.duration_seconds) * 1000.0)
 
-        global_query = session.query(Response.total_duration_ms, Response.duration_seconds)
+        global_query = duration_query
         if response_id is not None:
             global_query = global_query.filter(Response.id != response_id)
         for row in global_query.all():

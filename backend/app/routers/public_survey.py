@@ -26,6 +26,7 @@ from app.schemas import (
     PublicSurveyOut, QuestionResponse, BranchRuleResponse,
     PublicResponseSubmission, ResponseResponse,
 )
+from app.routers.responses import validate_submission_questions
 
 logger = logging.getLogger(__name__)
 
@@ -34,17 +35,17 @@ router = APIRouter(prefix="/api/public", tags=["Public Survey"])
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-def _get_active_collector(token: str, db: Session) -> SurveyCollector:
+def _get_active_collector(token: str, db: Session, *, lock: bool = False) -> SurveyCollector:
     """Fetch collector by token and validate it is open for submissions.
 
     Raises distinct HTTPExceptions per failure mode so the frontend can show
     appropriate messages rather than a generic 404.
     """
-    collector = (
+    query = (
         db.query(SurveyCollector)
-        .filter(SurveyCollector.public_token == token)
-        .first()
+        .filter(SurveyCollector.public_token == token, SurveyCollector.collector_type == "public_link")
     )
+    collector = (query.with_for_update() if lock else query).first()
     if not collector:
         raise HTTPException(
             status_code=404,
@@ -168,8 +169,8 @@ def submit_public_response(
 
     ⚠️  No rate limiting or CAPTCHA — see module docstring.
     """
-    # Re-validate (don't trust client-side "the survey was open when I loaded it")
-    collector = _get_active_collector(public_token, db)
+    # Serialize the response limit check and write for each collector.
+    collector = _get_active_collector(public_token, db, lock=True)
 
     survey = db.query(Survey).filter(Survey.id == collector.survey_id).first()
     if not survey:
@@ -178,6 +179,7 @@ def submit_public_response(
             detail={"code": "not_found", "message": "Survey not found"},
         )
 
+    validate_submission_questions(db, survey.id, body)
     timings_json: Optional[str] = None
     if body.question_timings:
         timings_json = json.dumps([t.model_dump() for t in body.question_timings])

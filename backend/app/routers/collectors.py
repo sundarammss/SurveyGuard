@@ -16,6 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth import require_role
+from app.workspace_access import require_survey, survey_ids
 from app.database import get_db
 from app.models import Survey, SurveyCollector, Response, User
 from app.schemas import CollectorCreate, CollectorOut, CollectorUpdate
@@ -78,9 +79,7 @@ def create_collector(
     For 'public_link' collectors a cryptographically random token is generated
     and the shareable URL is returned in the response.
     """
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
 
     if body.collector_type not in ("enumerator_app", "public_link"):
         raise HTTPException(
@@ -118,9 +117,7 @@ def list_collectors(
     admin: User = Depends(require_role("admin")),
 ):
     """List all collectors for a survey with their live response counts (admin-only)."""
-    survey = db.query(Survey).filter(Survey.id == survey_id).first()
-    if not survey:
-        raise HTTPException(status_code=404, detail="Survey not found")
+    survey = require_survey(db, survey_id, admin)
 
     collectors = (
         db.query(SurveyCollector)
@@ -142,7 +139,9 @@ def update_collector(
     admin: User = Depends(require_role("admin")),
 ):
     """Update collector status, response_limit, or expires_at (admin-only)."""
-    collector = db.query(SurveyCollector).filter(SurveyCollector.id == collector_id).first()
+    collector = db.query(SurveyCollector).filter(
+        SurveyCollector.id == collector_id, SurveyCollector.survey_id.in_(survey_ids(admin)),
+    ).first()
     if not collector:
         raise HTTPException(status_code=404, detail="Collector not found")
 
@@ -175,7 +174,9 @@ def delete_collector(
     If the collector has 0 responses attached it is hard-deleted.
     If it has responses it is soft-closed (status → 'closed') to preserve data integrity.
     """
-    collector = db.query(SurveyCollector).filter(SurveyCollector.id == collector_id).first()
+    collector = db.query(SurveyCollector).filter(
+        SurveyCollector.id == collector_id, SurveyCollector.survey_id.in_(survey_ids(admin)),
+    ).first()
     if not collector:
         raise HTTPException(status_code=404, detail="Collector not found")
 

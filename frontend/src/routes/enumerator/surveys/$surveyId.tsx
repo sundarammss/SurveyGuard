@@ -9,7 +9,12 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { createSurveyMachine } from '@/lib/survey-machine'
-import { useSurvey, useSubmitResponse } from '@/lib/queries'
+import { useCurrentUser } from '@/lib/queries'
+import { useQuery } from '@tanstack/react-query'
+import { useOfflineSurvey, useOfflineSubmit, type InterviewDraft } from '@/lib/offline-hooks'
+import { record, saveRecord } from '@/lib/offline-store'
+import { draftKey } from '@/lib/offline'
+import { SyncPanel } from '@/components/SyncPanel'
 
 import { requestGpsPermissionExtended, requestGpsPermission, type GpsCoordinates } from '@/lib/geolocation'
 
@@ -24,8 +29,19 @@ function SurveyExecution() {
   const id = parseInt(surveyId)
   const navigate = useNavigate()
   
-  const { data: survey, isLoading: surveyLoading, isError: surveyError, error: surveyFetchError } = useSurvey(id)
-  const { mutate: submitResponse, isSuccess, isError: submitIsError, error: submitError } = useSubmitResponse(id)
+  const { data: user } = useCurrentUser()
+  const { data: preparedSurvey, isLoading: surveyLoading, isError: surveyError, error: surveyFetchError } = useOfflineSurvey(id)
+  const { data: draft, isPending: draftLoading, error: draftLoadError } = useQuery({
+    queryKey: ['interview-draft', user?.id, id], enabled: !!user,
+    networkMode: 'always', retry: false, staleTime: Infinity, gcTime: 0,
+    queryFn: async () => (await record<InterviewDraft>(draftKey(user!.id, id))) ?? null,
+  })
+  const survey = draft?.survey ?? preparedSurvey
+  const newInterviewId = useRef(crypto.randomUUID())
+  const interviewId = draft?.id ?? newInterviewId.current
+  const draftWrites = useRef<Promise<void>>(Promise.resolve())
+  const [draftSaveError, setDraftSaveError] = useState('')
+  const { mutate: submitResponse, isSuccess, isError: submitIsError, error: submitError } = useOfflineSubmit(survey, interviewId)
 
   const actorRef = useRef<any>(null)
   const submitRef = useRef(submitResponse)
@@ -82,9 +98,13 @@ function SurveyExecution() {
 
   // Initialize survey machine ONLY after GPS permission is granted
   useEffect(() => {
-    if (gpsState !== 'granted' || !survey?.questions || survey.questions.length === 0 || actorRef.current) return
+    if (draftLoading || !user || gpsState !== 'granted' || !survey?.questions || survey.questions.length === 0 || actorRef.current) return
 
     try {
+      if (draft) {
+        gpsStartRef.current = draft.gpsStart
+        startTimeRef.current = draft.startTime
+      }
       const machine = createSurveyMachine(
         survey.questions as any,
         (survey as any).branch_rules || [],
@@ -110,6 +130,7 @@ function SurveyExecution() {
             answer_duration_seconds: timings[parseInt(qId)] || 0
           }))
           
+          await draftWrites.current
           submitRef.current({
             duration_seconds,
             gps_lat: lat,
@@ -126,9 +147,22 @@ function SurveyExecution() {
         }
       )
       
-      const actor = createActor(machine)
+      const restored = draft?.snapshot ? structuredClone(draft.snapshot) : undefined
+      if (restored?.context?.questionStartTimes) {
+        for (const key of Object.keys(restored.context.questionStartTimes)) restored.context.questionStartTimes[key] = performance.now()
+      }
+      const actor = createActor(machine, restored ? { snapshot: restored } : undefined)
       const sub = actor.subscribe((snapshot) => {
         setState(snapshot)
+        if (snapshot.status === 'active') {
+          const saved: InterviewDraft = {
+            id: interviewId, snapshot: actor.getPersistedSnapshot(), survey,
+            gpsStart: gpsStartRef.current, startTime: startTimeRef.current,
+          }
+          draftWrites.current = draftWrites.current.then(() => saveRecord(draftKey(user.id, id), saved))
+            .then(() => setDraftSaveError(''))
+            .catch(() => setDraftSaveError('Draft could not be saved. Keep this page open until the completed interview is saved.'))
+        }
       })
       actorRef.current = actor
       actor.start()
@@ -142,7 +176,7 @@ function SurveyExecution() {
     } catch (e: any) {
       setMachineError(e?.message || 'Failed to initialize survey')
     }
-  }, [survey, gpsState])
+  }, [survey, gpsState, draftLoading, user?.id])
 
   const send = useCallback((event: any) => {
     if (actorRef.current) {
@@ -150,15 +184,23 @@ function SurveyExecution() {
     }
   }, [])
 
-  if (surveyLoading) {
+  if ((surveyLoading && !draft) || draftLoading) {
     return (
       <>
         <Header title="Loading Survey..." />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="flex justify-center py-20"><LoadingSpinner /></div>
         </PageContainer>
       </>
     )
+  }
+
+  if (draftLoadError || (!survey && surveyError)) {
+    return <><Header title="Survey unavailable" /><PageContainer>
+      <p role="alert">{draftLoadError?.message || surveyFetchError?.message}</p>
+      <Button onClick={() => navigate({ to: '/enumerator' })}>Return to Dashboard</Button>
+    </PageContainer></>
   }
 
   // Pre-Start Overview & Permission Gate
@@ -167,12 +209,13 @@ function SurveyExecution() {
       <>
         <Header title={survey?.title || 'Survey Overview'} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto py-12">
             <Card className="p-8 space-y-6">
               <div className="space-y-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--color-accent-muted)] text-[var(--color-accent)] text-xs font-semibold uppercase tracking-wider">
                   <ClipboardList className="w-3.5 h-3.5" />
-                  Assigned Survey
+                  {draft ? 'Resume saved interview' : 'Prepared for offline collection'}
                 </div>
                 <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">
                   {survey?.title}
@@ -232,6 +275,7 @@ function SurveyExecution() {
       <>
         <Header title={survey?.title || 'Loading Survey...'} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-md mx-auto text-center py-20">
             <div className="w-20 h-20 bg-[var(--color-accent)]/10 rounded-full flex items-center justify-center mx-auto mb-6 animate-pulse">
               <MapPin className="w-10 h-10 text-[var(--color-accent)]" />
@@ -252,6 +296,7 @@ function SurveyExecution() {
       <>
         <Header title={survey?.title || 'GPS Access Required'} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-md mx-auto py-12">
             <Card className="p-8 text-center space-y-6">
               <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto">
@@ -309,6 +354,7 @@ function SurveyExecution() {
       <>
         <Header title="Survey Error" />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
               <AlertCircle className="w-10 h-10 text-danger" />
@@ -329,6 +375,7 @@ function SurveyExecution() {
       <>
         <Header title="Survey Error" />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
               <AlertCircle className="w-10 h-10 text-danger" />
@@ -347,6 +394,7 @@ function SurveyExecution() {
       <>
         <Header title={survey?.title || 'Survey'} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <p className="text-text-secondary">No questions in this survey.</p>
             <Button className="mt-4" onClick={() => navigate({ to: '/enumerator' })}>Return to Dashboard</Button>
@@ -361,6 +409,7 @@ function SurveyExecution() {
       <>
         <Header title={survey.title} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="flex justify-center py-20"><LoadingSpinner /></div>
         </PageContainer>
       </>
@@ -371,14 +420,16 @@ function SurveyExecution() {
     return (
       <>
         <Header title="Survey Complete" />
+        <SyncPanel />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <div className="w-20 h-20 bg-accent-muted rounded-full flex items-center justify-center mx-auto mb-6">
               <CheckCircle2 className="w-10 h-10 text-accent" />
             </div>
-            <h1 className="text-3xl font-bold mb-4">Response Submitted</h1>
+            <h1 className="text-3xl font-bold mb-4">Interview Saved on This Device</h1>
             <p className="text-text-secondary mb-8">
-              Thank you. The data has been successfully recorded.
+              Your interview is stored safely in the sync queue. Check the queue below to confirm upload.
             </p>
             <Button onClick={() => navigate({ to: '/enumerator' })}>
               Return to Dashboard
@@ -394,6 +445,7 @@ function SurveyExecution() {
       <>
         <Header title="Submission Failed" />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <div className="w-20 h-20 bg-danger-muted rounded-full flex items-center justify-center mx-auto mb-6">
               <AlertCircle className="w-10 h-10 text-danger" />
@@ -456,6 +508,7 @@ function SurveyExecution() {
       <>
         <Header title={survey.title} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="flex flex-col items-center justify-center py-20 space-y-4">
             <LoadingSpinner />
             <p className="text-text-secondary">Submitting response...</p>
@@ -473,6 +526,7 @@ function SurveyExecution() {
       <>
         <Header title={survey.title} />
         <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
           <div className="max-w-xl mx-auto text-center py-20">
             <p className="text-text-secondary">Unable to load the current question. Please try again.</p>
             <Button className="mt-4" onClick={() => navigate({ to: '/enumerator' })}>Return to Dashboard</Button>
@@ -496,6 +550,7 @@ function SurveyExecution() {
     <>
       <Header title={survey.title} />
       <PageContainer>
+          {draftSaveError && <p role="alert">{draftSaveError}</p>}
         <div className="max-w-2xl mx-auto">
           <div className="mb-8">
             <div className="flex justify-between text-xs text-text-muted mb-2">
