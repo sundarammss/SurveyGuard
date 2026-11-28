@@ -8,7 +8,6 @@ Upload external data and manage column mapping, anonymization runs and raw data 
 
 - `/admin/datasets/` provides CSV and Excel upload, column mapping, run configuration, result previews and raw row purge controls. [index.tsx:Route] [index.tsx:DatasetsPage]
 - The file picker offers CSV, `.xlsx`, and `.xls`. Legacy `.xls` requires `xlrd` in the backend environment, which the default backend dependencies omit. [index.tsx:DatasetsPage] [../../../../../backend/app/services/dataset/upload.py:parse_and_validate_dataset] [../../../../../backend/pyproject.toml:dependencies]
-- [Synthetic distribution demo](./$datasetId/README.md)
 
 ## Invariants
 

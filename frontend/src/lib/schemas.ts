@@ -296,27 +296,6 @@ export interface DatasetUploadResponse {
   status: 'pending_mapping' | 'ready' | 'purged';
 }
 
-// --- Synthetic Distribution Demo ---
-export interface SyntheticDemoColumn {
-  column_name: string;
-  is_numeric: boolean;
-  // Numeric columns
-  bins?: string[];
-  real_counts?: number[];
-  noised_counts?: number[];
-  // Categorical columns
-  categories?: string[];
-}
-
-export interface SyntheticDemoResult {
-  dataset_id: number;
-  epsilon: number;
-  total_rows: number;
-  dropped_columns: string[];
-  passthrough_columns: string[];
-  columns: SyntheticDemoColumn[];
-}
-
 // --- Collectors ---
 
 export const collectorSchema = z.object({

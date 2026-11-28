@@ -77,7 +77,7 @@ function UnifiedAnonymizationPage() {
                 Privacy-Preserving Anonymization Pipeline
               </h3>
               <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-                Enforce K-Anonymity, L-Diversity, PII Redaction (via Presidio AI), GPS Generalization, and Differential Privacy Noise (OpenDP) across both internal survey responses and external dataset releases.
+                Enforce K-Anonymity, L-Diversity, PII Redaction (via Presidio AI), and GPS Generalization across both internal survey responses and external dataset releases.
               </p>
             </div>
           </div>
@@ -223,7 +223,7 @@ function SurveyAnonymizationTab() {
 }
 
 // ---------------------------------------------------------------------------
-// Tab 2: External CSV/Excel Datasets Anonymization & DP Demo
+// Tab 2: External CSV/Excel Datasets Anonymization
 // ---------------------------------------------------------------------------
 
 function ExternalDatasetsTab() {
@@ -446,7 +446,7 @@ function ExternalDatasetsTab() {
             External File Uploads
           </h3>
           <p className="text-xs text-[var(--color-text-muted)]">
-            Upload CSV/Excel files (up to 10,000 rows) to run K-Anonymity & Differential Privacy simulations.
+            Upload CSV/Excel files (up to 10,000 rows) to anonymize data before release.
           </p>
         </div>
         <Button size="sm" onClick={() => setIsUploadOpen(true)}>
@@ -559,20 +559,6 @@ function ExternalDatasetsTab() {
                       <Eye className="w-4 h-4 mr-1" />
                       Results
                     </Button>
-                  )}
-
-
-
-                  {item.status !== 'purged' && (
-                    <Link
-                      to="/admin/datasets/$datasetId/synthetic-demo"
-                      params={{ datasetId: String(item.id) }}
-                      className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--color-accent)]/40 bg-[var(--color-accent-muted)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20 transition-colors gap-1"
-                      title="DP Synthetic Distribution Demo"
-                    >
-                      <Lock className="w-3 h-3" />
-                      DP Demo
-                    </Link>
                   )}
 
                   {item.status !== 'purged' && (

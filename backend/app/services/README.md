@@ -9,7 +9,7 @@ Implements survey design assistance and data processing for HTTP routes and Cele
 - `generate_questions`, `validate_question`, and `suggest_branch_logic` build and validate survey design suggestions. [ai_service.py:generate_questions] [ai_service.py:validate_question] [ai_service.py:suggest_branch_logic]
 - `score_survey_responses` uses `compute_features` and `generate_explanation` to persist synchronous survey-level fraud scores. `anonymize_responses` returns a before/after comparison and k-anonymity metrics for the legacy release path. [fraud_service.py:score_survey_responses] [fraud_service.py:compute_features] [fraud_service.py:generate_explanation] [anonymization_service.py:anonymize_responses]
 - [Analytics](./analytics/README.md) claims export work, publishes Parquet, and queries it with DuckDB. The [anonymization worker](./anonymization/README.md) handles survey and uploaded-row releases. [analytics/service.py:process_pending_outbox] [analytics/queries.py:submission_summary] [anonymization/tasks.py:start_anonymization_run]
-- [Dataset parsing](./dataset/README.md) validates spreadsheet bytes. The [noise demonstration](./synthetic_demo/README.md) prepares comparisons for mapped columns. [dataset/upload.py:parse_and_validate_dataset] [synthetic_demo/noise_mechanism.py:generate_noised_dataset] [synthetic_demo/noise_mechanism.py:compute_distribution_comparison]
+- [Dataset parsing](./dataset/README.md) validates spreadsheet bytes. [dataset/upload.py:parse_and_validate_dataset]
 - The [fraud worker](./fraud_detection/README.md) scores new responses and retrains persisted models. [fraud_detection/tasks.py:score_new_response] [fraud_detection/tasks.py:retrain_fraud_model]
 
 ## Invariants

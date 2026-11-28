@@ -26,7 +26,6 @@ import type {
   UploadedDataset,
   DatasetUploadResponse,
   DatasetColumnMappingItem,
-  SyntheticDemoResult,
   Collector,
   CollectorCreateInput,
   PublicSurvey,
@@ -395,14 +394,6 @@ export function useDatasets(page = 1, pageSize = 20) {
   });
 }
 
-export function useDataset(id: number) {
-  return useQuery<UploadedDataset>({
-    queryKey: ['datasets', id],
-    queryFn: () => api.get(`/api/datasets/${id}`),
-    enabled: !!id,
-  });
-}
-
 export function useUploadDataset() {
   const qc = useQueryClient();
   return useMutation({
@@ -457,16 +448,6 @@ export function usePurgeDataset() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['datasets'] });
     },
-  });
-}
-
-// =======================================
-// Synthetic Distribution Demo
-// =======================================
-export function useSyntheticDemo(datasetId: number) {
-  return useMutation({
-    mutationFn: (epsilon: number) =>
-      api.post<SyntheticDemoResult>(`/api/datasets/${datasetId}/synthetic-demo`, { epsilon }),
   });
 }
 

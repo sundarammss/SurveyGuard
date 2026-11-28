@@ -1,6 +1,6 @@
 # SurveyGuard Backend 🛡️
 
-The FastAPI + SQLAlchemy + OpenDP backend for **SurveyGuard**.
+The FastAPI + SQLAlchemy backend for **SurveyGuard**.
 
 Please refer to the main [Project README](../README.md) for full project documentation, features, architecture, and deployment details.
 
@@ -35,5 +35,5 @@ DATABASE_URL="sqlite:///$test_dir/test.sqlite" \
 
 ```bash
 uv sync
-uv run python -m pytest tests/services/test_noise_mechanism.py -v
+uv run python -m pytest tests/services/test_dataset_upload.py -v
 ```

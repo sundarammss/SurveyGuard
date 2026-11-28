@@ -1,6 +1,6 @@
 import { ReleaseActions } from '@/components/ReleaseActions'
 import { useState } from 'react'
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { Header } from '@/components/layout/Header'
 import { PageContainer } from '@/components/layout/PageContainer'
 import { Button } from '@/components/ui/Button'
@@ -20,7 +20,6 @@ import {
   AlertTriangle,
   Eye,
   ShieldCheck,
-  Lock,
 } from 'lucide-react'
 import {
   useDatasets,
@@ -397,20 +396,6 @@ function DatasetsPage() {
                         <Eye className="w-4 h-4 mr-1" />
                         Results
                       </Button>
-                    )}
-
-
-
-                    {item.status !== 'purged' && (
-                      <Link
-                        to="/admin/datasets/$datasetId/synthetic-demo"
-                        params={{ datasetId: String(item.id) }}
-                        className="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--color-accent)]/40 bg-[var(--color-accent-muted)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20 transition-colors gap-1"
-                        title="DP Synthetic Distribution Demo"
-                      >
-                        <Lock className="w-3 h-3" />
-                        DP Demo
-                      </Link>
                     )}
 
                     {item.status !== 'purged' && (

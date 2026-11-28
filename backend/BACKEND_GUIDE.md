@@ -21,7 +21,7 @@
 | Auth | bcrypt passwords + JWT (HS256) in an `access_token` httpOnly cookie |
 | ML | scikit-learn `IsolationForest` (in-process) |
 | LLM | LiteLLM → OpenRouter |
-| Privacy | k-anonymity, l-diversity, Presidio PII redaction, OpenDP differential privacy |
+| Privacy | k-anonymity, l-diversity, Presidio PII redaction |
 | Analytics | MySQL transactional outbox → PyArrow Parquet → DuckDB |
 | Package manager | `uv` (`pyproject.toml` + `uv.lock`) |
 
@@ -141,9 +141,6 @@ backend/
 │   │   ├── dataset/
 │   │   │   ├── __init__.py
 │   │   │   └── upload.py
-│   │   ├── synthetic_demo/
-│   │   │   ├── __init__.py
-│   │   │   └── noise_mechanism.py
 │   │   ├── analytics/
 │   │   │   ├── __init__.py
 │   │   │   ├── export.py
@@ -182,7 +179,6 @@ backend/
 │       ├── test_analytics_pipeline.py
 │       ├── test_dataset_upload.py
 │       ├── test_generalizers.py
-│       ├── test_noise_mechanism.py
 │       ├── test_pii_engine.py
 │       └── fraud_detection/
 │           ├── test_features.py
@@ -216,7 +212,7 @@ backend/
 | File / folder | What it does |
 |---|---|
 | `main.py` | Creates the FastAPI app, configures CORS, registers all routers, runs startup tasks. |
-| `pyproject.toml` | Declares Python ≥3.14 and runtime/test dependencies (FastAPI, SQLAlchemy, Celery, pandas, scikit-learn, OpenDP, DuckDB, PyArrow, LiteLLM, etc.). |
+| `pyproject.toml` | Declares Python ≥3.14 and runtime/test dependencies (FastAPI, SQLAlchemy, Celery, pandas, scikit-learn, DuckDB, PyArrow, LiteLLM, etc.). |
 | `uv.lock` | Exact resolved dependency versions; used by `uv sync` and the Docker build. |
 | `alembic.ini` | Alembic config; `env.py` overrides the URL from application settings. |
 | `Dockerfile` | Builds one image for both API and worker: installs dependencies with `uv sync --frozen`, copies source, runs uvicorn. |
@@ -333,7 +329,7 @@ Grouped by domain:
 | Collectors | `CollectorCreate`, `CollectorUpdate`, `CollectorOut` |
 | Public survey | `PublicResponseSubmission`, `PublicSurveyOut` |
 
-Routers may also define endpoint-local Pydantic models (for example `AnonymizationRunRequest` in `routers/anonymization.py`, and `DatasetMappingRequest` / `SyntheticDemoRequest` in `routers/datasets.py`).
+Routers may also define endpoint-local Pydantic models (for example `AnonymizationRunRequest` in `routers/anonymization.py`, and `DatasetMappingRequest` in `routers/datasets.py`).
 
 ### `app/seed.py` — Demo data seeder
 
@@ -425,7 +421,7 @@ users ──< surveys ──< questions
 | `fraud.py` | `/api/fraud` | Admin (one endpoint any user) | Fraud scoring, review, summary |
 | `anonymization.py` | `/api` | Admin | Async anonymization runs + legacy sync endpoints |
 | `analytics.py` | `/api/analytics` | Admin | SQL dashboard metrics + Parquet/DuckDB analytics |
-| `datasets.py` | `/api/datasets` and `/datasets` | Admin | Upload, mapping, purge, download, DP demo |
+| `datasets.py` | `/api/datasets` and `/datasets` | Admin | Upload, mapping, purge, download |
 | `collectors.py` | `/api` | Admin | Collector CRUD and public links |
 | `public_survey.py` | `/api/public` | None | Unauthenticated survey view/submission |
 
@@ -544,7 +540,6 @@ Mounted twice: `/api/datasets` (primary) and `/datasets` (alias router for legac
 | `GET` | `/` or `""` | Paginated dataset list |
 | `DELETE` | `/{dataset_id}` | Purge raw rows/mappings; refuses if a run is queued/running; marks `purged` |
 | `GET` | `/{dataset_id}/anonymized/download` | Latest completed run release |
-| `POST` | `/{dataset_id}/synthetic-demo` | OpenDP noise comparison for chartable columns |
 
 Allowed roles: `direct_identifier`, `quasi_identifier`, `sensitive`, `free_text`, `gps_lat`, `gps_lon`, `date`, `duration_seconds`, `ignore`. Mapping validation requires exactly one role per column and at most one `gps_lat`/`gps_lon`.
 
@@ -726,22 +721,7 @@ New work should use the async `anonymization/` package; the legacy path remains 
 - Sanitizes column names (strips whitespace, names blanks `unnamed_column`, resolves duplicates with `_2`, `_3`, …).
 - Converts pandas/numpy cells to JSON-safe Python values (NaN/NaT → `None`, timestamps → ISO strings, numpy numbers → Python numbers).
 
-### 8.7 `synthetic_demo/noise_mechanism.py` — Differential privacy demo
-
-Uses IBM OpenDP directly (contrib features enabled).
-
-| Function | Mechanism |
-|---|---|
-| `add_laplace_noise(series, epsilon)` | Discrete Laplace; scale = `(max − min) / ε`; output clipped to original range; NaN preserved |
-| `perturb_categorical(series, epsilon)` | k-Randomized Response; `P(keep) = e^ε / (e^ε + k − 1)` |
-| `generate_noised_dataset(df, roles, epsilon)` | Drops `direct_identifier`; passes through free text/GPS/date/duration/ignore; noises numeric and categorical quasi-identifiers/sensitive columns independently |
-| `compute_distribution_comparison(real, noised, ...)` | Chart-ready histogram/category counts for real vs. noised data |
-
-Role sets: `NUMERIC_NOISEABLE_ROLES`, `CATEGORICAL_NOISEABLE_ROLES`, `DROP_ROLES`, `PASSTHROUGH_ROLES`.
-
-**Limitation:** columns are noised independently; cross-column correlations are not preserved.
-
-### 8.8 `analytics/` — Parquet + DuckDB pipeline
+### 8.7 `analytics/` — Parquet + DuckDB pipeline
 
 #### `export.py` — MySQL → Parquet
 
@@ -786,14 +766,14 @@ Bounds: `MAX_CATEGORIES = 1000`, `MAX_TREND_POINTS = 366`. Missing published dat
 
 `export_analytics_batch` is a thin Celery wrapper around `process_pending_outbox()`; it logs and re-raises so the broker can retry.
 
-### 8.9 Active vs. legacy service map
+### 8.8 Active vs. legacy service map
 
 | Concern | Active path | Legacy path |
 |---|---|---|
 | Fraud detection | `services/fraud_detection/` + Celery tasks | `services/fraud_service.py` (seed only) |
 | Anonymization | `services/anonymization/` + Celery tasks | `services/anonymization_service.py` (legacy endpoints) |
 | Analytics | `services/analytics/` (outbox + Parquet + DuckDB) | SQL aggregate endpoints in `routers/analytics.py` |
-| Datasets | `services/dataset/` + `services/synthetic_demo/` | — |
+| Datasets | `services/dataset/` | — |
 | AI | `services/ai_service.py` | — |
 
 ---
@@ -880,7 +860,6 @@ The suite uses pytest and covers pure functions, Celery task orchestration, and 
 | `services/test_analytics_pipeline.py` | Typed mapping, privacy exclusions, fail-closed redaction, Parquet schema/layout, generation pruning, outbox claims/retries/retention, DuckDB queries, empty submissions |
 | `services/test_dataset_upload.py` | CSV/Excel parsing, limits, extensions, empty files, duplicate columns, JSON safety |
 | `services/test_generalizers.py` | GPS rounding, duration buckets, date parsing, numeric buckets, equivalence keys |
-| `services/test_noise_mechanism.py` | Laplace and k-RR behavior, clipping, NaN handling, role-based dataset noise, distribution payloads |
 | `services/test_pii_engine.py` | India-specific regexes, Presidio result cleaning, fail-closed behavior, caches, column-based anonymization |
 | `services/fraud_detection/test_features.py` | Duration z-score, GPS deviation, straightlining, Jaccard, peer deviation |
 | `services/fraud_detection/test_features_public.py` | Public respondents (`enumerator_id=None`) and GPS-unavailable behavior |

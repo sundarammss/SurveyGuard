@@ -1,6 +1,6 @@
 # SurveyGuard 🛡️
 
-**SurveyGuard** is a survey management platform built as a final-year project. It supports survey design, field and public collection, Isolation Forest fraud scoring, survey and dataset anonymization workflows, Presidio redaction, and an OpenDP distribution demo.
+**SurveyGuard** is a survey management platform built as a final-year project. It supports survey design, field and public collection, Isolation Forest fraud scoring, survey and dataset anonymization workflows, and Presidio redaction.
 
 ## System Overview
 
@@ -54,9 +54,8 @@ flowchart LR
    - [Unified Anonymization Hub](#7--unified-anonymization-hub)
    - [Survey Response Anonymization](#8--survey-response-anonymization)
    - [External Dataset Anonymization](#9--external-dataset-anonymization)
-   - [Differential Privacy Synthetic Distribution Demo](#10--differential-privacy-synthetic-distribution-demo)
-   - [Analytics Dashboard](#11--analytics-dashboard)
-   - [Admin Dashboard](#12--admin-dashboard)
+   - [Analytics Dashboard](#10--analytics-dashboard)
+   - [Admin Dashboard](#11--admin-dashboard)
 3. [Technology Stack](#-technology-stack)
 4. [Architecture](#-architecture)
 5. [Project Structure](#-project-structure)
@@ -80,9 +79,8 @@ flowchart LR
 | 7 | **Anonymization Hub** | Unified UI for both survey-response and external-file anonymization |
 | 8 | **Survey Anonymization** | Background generalization, redaction, and equivalence-class checks |
 | 9 | **External Dataset Pipeline** | Upload CSV/Excel, map column roles, run k-anonymity, purge raw data |
-| 10 | **DP Synthetic Demo** | OpenDP Laplace + k-RR mechanisms, ε-slider, side-by-side distribution charts |
-| 11 | **Analytics Dashboard** | Survey Analytics workspace (trends, question breakdowns, cross-tabs, data quality) over DuckDB/Parquet; fraud and k-anonymity visuals live in Fraud Detection / Anonymization |
-| 12 | **Admin Dashboard** | Active surveys, total responses, pending reviews, and a legacy anonymization date |
+| 10 | **Analytics Dashboard** | Survey Analytics workspace (trends, question breakdowns, cross-tabs, data quality) over DuckDB/Parquet; fraud and k-anonymity visuals live in Fraud Detection / Anonymization |
+| 11 | **Admin Dashboard** | Active surveys, total responses, pending reviews, and a legacy anonymization date |
 
 ---
 
@@ -226,7 +224,7 @@ Central access point at `/admin/anonymization` with two tabs:
 
 #### Tab B — External Datasets
 - Full external file management workflow (see §9)
-- Upload, Map, Run Pipeline, View Results, Download, DP Demo, Purge
+- Upload, Map, Run Pipeline, View Results, Download, Purge
 
 ---
 
@@ -288,29 +286,10 @@ Upload and anonymize external CSV/Excel files via the Anonymization Hub.
 4. **View Results** — Inspect anonymized records in a paginated preview modal
 5. **Download** — Export anonymized release as CSV or JSON
 6. **Purge** — Permanently delete raw pre-anonymization rows for compliance
-7. **DP Demo** — Launch differential privacy simulation (see §10)
 
 ---
 
-### 10. 🔬 Differential Privacy Synthetic Distribution Demo
-
-Interactive privacy-budget demonstration at `/admin/datasets/$datasetId/synthetic-demo`.
-
-**What it does:**
-Applies OpenDP noise mechanisms independently to eligible columns and shows side-by-side original and perturbed distributions.
-
-**Privacy Mechanisms (OpenDP):**
-
-| Column Type | Mechanism | Formula |
-|-------------|-----------|---------|
-| **Numeric** (`quasi_identifier` / `sensitive`) | OpenDP Discrete Laplace | Scale = (max − min) / ε; clipped to [min, max] |
-| **Categorical** (`quasi_identifier` / `sensitive`) | OpenDP k-Randomized Response | P(keep) = eᵉ / (eᵉ + k − 1) |
-| `direct_identifier` | Dropped | Never noised or released |
-| `free_text` / `gps` / `date` / `duration` / `ignore` | Passed through | No distribution chart generated |
-
----
-
-### 11. 📊 Analytics Dashboard
+### 10. 📊 Analytics Dashboard
 
 Survey Analytics workspace at `/admin/analytics/parquet` — DuckDB aggregates over the published Parquet generation. Fraud scoring visuals live in the **Fraud Detection** tab (`/admin/fraud`): suspicion-score histogram plus per-enumerator average score (bar chart + sortable table with click-to-filter). k-Anonymity metrics live in the Anonymization pipeline detail page (`/admin/anonymization/$surveyId`).
 
@@ -324,7 +303,7 @@ Survey Analytics workspace at `/admin/analytics/parquet` — DuckDB aggregates o
 
 ---
 
-### 12. 🏠 Admin Dashboard
+### 11. 🏠 Admin Dashboard
 
 The Operations Dashboard at `/admin` shows active surveys, total responses, and pending fraud reviews. The **Last Anonymized Run** card uses the linked response's submission date from the latest legacy anonymized record when available.
 
@@ -356,7 +335,6 @@ The Operations Dashboard at `/admin` shows active surveys, total responses, and 
 | PyMySQL + MySQL 8.x | Primary database |
 | Celery + Redis | Async task queue for anonymization & fraud tasks |
 | **scikit-learn** | Unsupervised `IsolationForest` fraud anomaly detection |
-| **OpenDP (`opendp`)** | Formal ε-DP mechanisms (Laplace, k-RR) |
 | **Microsoft Presidio** | PII entity detection & text redaction (HTTP services) |
 | LiteLLM | OpenRouter LLM gateway |
 | pandas + numpy | DataFrame operations & numerical computation |
@@ -377,7 +355,7 @@ FastAPI Application (port 8000)
   ├── ai.py            — LLM question/branch generation
   ├── fraud.py         — Fraud scoring & model retraining
   ├── anonymization.py — k-anonymity pipeline orchestration
-  ├── datasets.py      — External file upload, mapping, DP demo
+  ├── datasets.py      — External file upload and mapping
   └── analytics.py     — Aggregation & reporting
         │
         ├── MySQL (SQLAlchemy ORM) ── persistent storage
@@ -401,21 +379,20 @@ Project/
 │   │   │   ├── analytics.py                   ← Analytics aggregation
 │   │   │   ├── anonymization.py               ← k-anonymity pipeline
 │   │   │   ├── auth.py                        ← Authentication
-│   │   │   ├── datasets.py                    ← External datasets + DP demo
+│   │   │   ├── datasets.py                    ← External datasets
 │   │   │   ├── fraud.py                       ← Fraud detection & retrain endpoints
 │   │   │   ├── responses.py                   ← Survey response submission
 │   │   │   └── surveys.py                     ← Survey CRUD + branch rules
 │   │   ├── services/
 │   │   │   ├── anonymization/                 ← Celery anonymization tasks & PII engine
-│   │   │   ├── fraud_detection/               ← ML Fraud Detection
-│   │   │   │   ├── features.py                ← 5 Paradata feature functions
-│   │   │   │   ├── model.py                   ← IsolationForest fit/score/persist
-│   │   │   │   ├── tasks.py                   ← Celery async scoring & retrain tasks
-│   │   │   │   └── evaluation/                ← Fraud Injection Evaluation Harness
-│   │   │   │       ├── injectors.py           ← Fraud injection functions
-│   │   │   │       ├── synthetic_clean_data.py← Reproducible clean response generator
-│   │   │   │       └── harness.py             ← Evaluation harness & metrics
-│   │   │   └── synthetic_demo/                ← OpenDP noise functions
+│   │   │   └── fraud_detection/               ← ML Fraud Detection
+│   │   │       ├── features.py                ← 5 Paradata feature functions
+│   │   │       ├── model.py                   ← IsolationForest fit/score/persist
+│   │   │       ├── tasks.py                   ← Celery async scoring & retrain tasks
+│   │   │       └── evaluation/                ← Fraud Injection Evaluation Harness
+│   │   │           ├── injectors.py           ← Fraud injection functions
+│   │   │           ├── synthetic_clean_data.py← Reproducible clean response generator
+│   │   │           └── harness.py             ← Evaluation harness & metrics
 │   │   └── models/                            ← SQLAlchemy ORM models
 │   ├── main.py                                ← FastAPI app entry point
 │   ├── scripts/
@@ -576,8 +553,6 @@ Follow the [backend verification command](./backend/README.md#verification) to r
 |-------|-----------|
 | k-Anonymity | Sweeney, L. (2002). k-anonymity: A model for protecting privacy. |
 | l-Diversity | Machanavajjhala et al. (2007). l-diversity: Privacy beyond k-anonymity. |
-| Differential Privacy | Dwork & Roth (2014). The Algorithmic Foundations of Differential Privacy. |
-| k-Randomized Response | Kairouz et al. (2016). Discrete Distribution Estimation under Local Privacy. |
 | IsolationForest | Liu, Ting, Zhou (2008). Isolation Forest for Anomaly Detection. |
 | PII Redaction | Microsoft Presidio — NLP-based entity recognition and anonymization. |
 

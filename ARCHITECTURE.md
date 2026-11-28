@@ -66,7 +66,6 @@ frontend/
         admin/analytics/parquet.tsx       # Survey Analytics workspace (tabs: Overview/Questions/Cross-tab/Data quality/Pipeline) over DuckDB/Parquet
         admin/datasets/
           index.tsx                       # External datasets management
-          $datasetId/synthetic-demo.tsx   # DP demo page
       enumerator/
         enumerator.tsx                    # Layout + auth guard
         enumerator/index.tsx              # Active surveys list
@@ -102,7 +101,7 @@ frontend/
 4. **Anonymization Hub** — Two-tab view: platform surveys + external datasets; pipeline controls
 5. **Fraud Scores** — Score list with filtering/sorting, detail view with response data, manual review workflow
 6. **Analytics Dashboard** — Response trends, fraud distribution, answer frequency, k-anonymity metrics
-7. **Datasets** — Upload CSV/Excel, column role mapping, run anonymization, DP demo, purge
+7. **Datasets** — Upload CSV/Excel, column role mapping, run anonymization, purge
 8. **Enumerator Interface** — Active surveys list, survey-taking with branch logic execution, GPS capture
 
 **Authentication Flow:**
@@ -152,7 +151,7 @@ backend/
       fraud.py              # POST trigger scoring, GET scores, PATCH status
       anonymization.py      # Legacy sync + new Celery async pipeline endpoints
       analytics.py          # GET dashboard stats + DuckDB/Parquet aggregates
-      datasets.py           # Upload, map, purge, DP demo
+      datasets.py           # Upload, map, purge
     services/
       ai_service.py                   # LiteLLM integration for question/branch generation
       fraud_service.py                # IsolationForest + feature engineering
@@ -164,11 +163,8 @@ backend/
         pii_engine.py                 # Presidio HTTP client + India regex patterns
       dataset/
         upload.py                     # CSV/Excel parsing + validation
-      synthetic_demo/
-        noise_mechanism.py            # OpenDP Laplace + k-RR (296 lines)
   tests/
     services/
-      test_noise_mechanism.py         # 27 tests
       test_generalizers.py            # Unit tests
       test_pii_engine.py              # Integration tests with HTTP mocking
       test_dataset_upload.py          # Unit tests
@@ -298,14 +294,7 @@ FastAPI routers receive `db: Session = Depends(get_db())` which yields a session
 - **AI Branch Logic:** `POST /api/ai/suggest-branch-logic` — sends survey questions, receives conditional skip rules
 - **Validation:** Generated questions validated for length, options count, leading phrases
 
-### 5c. Differential Privacy (OpenDP) — IN-PROCESS
-
-- **Library:** `opendp` v0.15.1
-- **Laplace Mechanism:** `add_laplace_noise()` — Discrete Laplace for numeric columns; scale = (max - min) / epsilon
-- **k-Randomized Response:** `perturb_categorical()` — for categorical columns; P(keep) = e^e / (e^e + k - 1)
-- **Orchestrator:** `generate_noised_dataset()` applies per-column mechanism, drops direct identifiers, passes through free_text/gps/date/duration/ignore
-
-### 5d. PII Redaction (Microsoft Presidio) — HTTP EXTERNAL SERVICE
+### 5c. PII Redaction (Microsoft Presidio) — HTTP EXTERNAL SERVICE
 
 - **Presidio Analyzer** (`:5002`) — NLP entity detection (names, emails, phones, etc.)
 - **Presidio Anonymizer** (`:5001`) — Text replacement with placeholder tokens
@@ -315,7 +304,6 @@ FastAPI routers receive `db: Session = Depends(get_db())` which yields a session
 **How Backend Communicates with ML:**
 - IsolationForest: imported directly in `fraud_service.py`, trained/scored in-process
 - LLM: HTTP POST via LiteLLM to OpenRouter API
-- OpenDP: imported directly in `noise_mechanism.py`, executed in-process
 - Presidio: HTTP POST to local Presidio containers (port 5001, 5002)
 
 ---
@@ -413,7 +401,7 @@ FastAPI routers receive `db: Session = Depends(get_db())` which yields a session
 | **CORS** | FastAPI CORSMiddleware with configurable `allow_origins` (default `http://localhost:5173`), credentials enabled |
 | **Cookie Security** | httpOnly flag set on `access_token` cookie |
 | **SQL Injection** | Mitigated by SQLAlchemy ORM parameterized queries |
-| **Data Privacy** | k-anonymity, l-diversity, PII redaction, differential privacy, purge capability |
+| **Data Privacy** | k-anonymity, l-diversity, PII redaction, purge capability |
 
 ---
 
@@ -468,7 +456,6 @@ pnpm build  # Output in dist/
 | `backend/app/services/` | Business logic, ML, LLM, anonymization algorithms |
 | `backend/app/services/anonymization/` | Celery tasks, generalizers, PII engine |
 | `backend/app/services/dataset/` | CSV/Excel upload parsing |
-| `backend/app/services/synthetic_demo/` | OpenDP differential privacy mechanisms |
 | `backend/tests/` | Backend test suite (7 test files, 27+ tests) |
 | `backend/migrations/` | Alembic database migration scripts |
 | `frontend/` | React 19 frontend |
@@ -507,7 +494,6 @@ Backend -> Celery Workers (via Redis)
 
 Backend -> scikit-learn IsolationForest (in-process)
 
-Backend -> OpenDP library (in-process)
 ```
 
 ---
@@ -524,7 +510,6 @@ Backend -> OpenDP library (in-process)
 - **Presidio Anonymizer** -- HTTP microservice for PII text redaction/placeholder replacement
 - **OpenRouter (LLM API)** -- External AI service for question generation and branch logic suggestions
 - **IsolationForest (scikit-learn)** -- In-process ML model for fraud detection (trained on-the-fly)
-- **OpenDP Library** -- In-process differential privacy mechanisms (Laplace, k-Randomized Response)
 
 ### Connections:
 - React SPA -> FastAPI Server (HTTP/JSON, cookie-based auth)
@@ -538,12 +523,11 @@ Backend -> OpenDP library (in-process)
 - Celery Workers -> Presidio Analyzer (:5002)
 - Celery Workers -> Presidio Anonymizer (:5001)
 - FastAPI Server -> IsolationForest (in-process Python import)
-- FastAPI Server -> OpenDP (in-process Python import)
 
 ### Technologies:
 - **Frontend:** React 19, TypeScript 6.0, Vite 8.x, TanStack Router/Query/Form/Table, XState 5, Recharts 3, TailwindCSS v4, Motion 12, Zod 4, Lucide React, React Flow 12
 - **Backend:** Python 3.14, FastAPI, SQLAlchemy 2.0, PyMySQL, Celery, Redis, bcrypt, PyJWT, Pydantic v2
-- **ML/AI:** scikit-learn (IsolationForest), LiteLLM/OpenRouter, OpenDP v0.15.1, Microsoft Presidio
+- **ML/AI:** scikit-learn (IsolationForest), LiteLLM/OpenRouter, Microsoft Presidio
 - **Data:** pandas 3.0, numpy
 - **Infrastructure:** MySQL 8.x, Redis, Docker (Presidio only)
 - **Testing:** pytest 9.x, respx, Vitest 4.x
@@ -567,7 +551,6 @@ Backend -> OpenDP library (in-process)
 - **Fraud Detection:** Compute 5 engineered features -> fit IsolationForest (contamination=0.1) -> normalize anomaly scores to [0,1] -> store with explanation. No persisted model (re-fitted per request).
 - **LLM AI:** LiteLLM sends prompt to OpenRouter -> parse structured JSON response -> validate -> return to client.
 - **PII Redaction (AI-adjacent):** Presidio Analyzer detects entities via NLP -> Anonymizer replaces with placeholders -> falls back to regex patterns for India-specific identifiers.
-- **Differential Privacy:** OpenDP Laplace noise for numerics + k-RR for categoricals -> distribution comparison charts. Epsilon configurable (0.1-5.0). Cross-column correlations NOT preserved.
 
 ### External Services:
 - **OpenRouter API** -- LLM gateway (AI question/branch generation). Required env: `OPENROUTER_API_KEY`
@@ -582,7 +565,6 @@ Backend -> OpenDP library (in-process)
 4. **Fraud Detection:** Admin triggers scoring -> 5 features computed per response -> IsolationForest fitted -> scores normalized -> FraudScore records saved -> manual review workflow
 5. **Anonymization:** Admin configures k/l thresholds -> POST creates AnonymizationRun (status=queued) -> Celery start_anonymization_run -> batch processing (500/batch) -> GPS generalization, duration bucketing, date truncation, Presidio PII redaction -> k-anonymity check -> coarsening ladder (3 passes max) -> finalize -> download as CSV/JSON
 6. **Analytics:** Frontend queries aggregate endpoints -> SQL GROUP BY/COUNT -> JSON -> Recharts renders trends/distributions
-7. **DP Demo:** Uploaded dataset -> column role mapping -> OpenDP per-column noise (Laplace/k-RR) -> side-by-side distribution charts with epsilon slider
 
 ---
 

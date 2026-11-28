@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
-import pandas as pd
 from fastapi import (
     APIRouter, Depends, File, HTTPException, Query, UploadFile, status,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.auth import require_role
@@ -22,14 +21,6 @@ from app.models.dataset import (
     DatasetColumnMapping, UploadedDataset, UploadedDatasetRow,
 )
 from app.services.dataset.upload import parse_and_validate_dataset
-from app.services.synthetic_demo.noise_mechanism import (
-    generate_noised_dataset,
-    compute_distribution_comparison,
-    NUMERIC_NOISEABLE_ROLES,
-    CATEGORICAL_NOISEABLE_ROLES,
-    PASSTHROUGH_ROLES,
-    DROP_ROLES,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -392,147 +383,3 @@ def download_dataset_anonymized(
     return download_anonymization_results(
         run_id=latest_run.id, format=format, db=db, admin=admin
     )
-
-
-# ---------------------------------------------------------------------------
-# Synthetic Distribution Demo — DP-noised column comparison
-# ---------------------------------------------------------------------------
-
-class SyntheticDemoRequest(BaseModel):
-    """Request body for the synthetic distribution demo endpoint."""
-    epsilon: float = Field(
-        default=1.0,
-        gt=0.0,
-        le=20.0,
-        description=(
-            "Privacy budget ε for diffprivlib mechanisms. "
-            "Smaller ε = more noise / stronger privacy guarantee. "
-            "Larger ε = less noise / closer to the real distribution."
-        ),
-    )
-
-
-@router.post("/{dataset_id}/synthetic-demo")
-@alias_router.post("/{dataset_id}/synthetic-demo")
-def synthetic_demo(
-    dataset_id: int,
-    body: SyntheticDemoRequest,
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_role("admin")),
-) -> dict[str, Any]:
-    """Generate a privacy-noised synthetic distribution comparison for a dataset.
-
-    For each eligible column (quasi_identifier / sensitive with numeric or
-    categorical dtype) applies calibrated DP noise via diffprivlib and returns
-    a side-by-side real vs. noised histogram payload suitable for charting.
-
-    direct_identifier columns are dropped (never noised).
-    free_text / gps / date / duration / ignore columns are passed through
-    unchanged (no distribution chart generated for those).
-
-    This is a synchronous endpoint — noise on ≤ 10,000 rows with pandas/numpy
-    is fast enough to run inline without a Celery task.
-
-    LIMITATION: each column is noised independently; cross-column correlations
-    are NOT preserved. This is a distribution-shape preview only.
-    """
-    # --- Fetch dataset ---
-    dataset = require_dataset(db, dataset_id, admin)
-    if dataset.status == "purged":
-        raise HTTPException(
-            status_code=400,
-            detail="Dataset has been purged. Cannot generate synthetic demo.",
-        )
-
-    # --- Load column mappings (must exist) ---
-    mappings = (
-        db.query(DatasetColumnMapping)
-        .filter(DatasetColumnMapping.dataset_id == dataset_id)
-        .all()
-    )
-    if not mappings:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "No column mapping found for this dataset. "
-                "Please complete the column role mapping step before running the demo."
-            ),
-        )
-    column_roles: dict[str, str] = {m.column_name: m.role for m in mappings}
-
-    # --- Identify which columns will produce a chart ---
-    chartable_roles = NUMERIC_NOISEABLE_ROLES | CATEGORICAL_NOISEABLE_ROLES
-
-    chartable_cols = [
-        col for col, role in column_roles.items()
-        if role in chartable_roles
-    ]
-    if not chartable_cols:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "All columns are mapped as direct_identifier, free_text, gps, date, "
-                "duration, or ignore. There are no quasi_identifier or sensitive columns "
-                "eligible for distribution comparison. Re-map at least one column."
-            ),
-        )
-
-    # --- Load raw rows into a DataFrame ---
-    rows_q = (
-        db.query(UploadedDatasetRow)
-        .filter(UploadedDatasetRow.dataset_id == dataset_id)
-        .order_by(UploadedDatasetRow.row_index)
-        .all()
-    )
-    if not rows_q:
-        raise HTTPException(
-            status_code=400,
-            detail="Dataset has no rows (it may have been purged or failed during upload).",
-        )
-
-    raw_data: list[dict[str, Any]] = [r.raw_data for r in rows_q]
-    df = pd.DataFrame(raw_data)
-
-    # --- Apply differential-privacy noise ---
-    noised_df = generate_noised_dataset(df, column_roles, epsilon=body.epsilon)
-
-    # --- Build per-column comparison payloads ---
-    columns_output: list[dict[str, Any]] = []
-
-    for col in chartable_cols:
-        if col not in df.columns or col not in noised_df.columns:
-            continue
-
-        real_series = df[col]
-        noised_series = noised_df[col]
-
-        # Determine if this column is numeric in the real data.
-        numeric_check = pd.to_numeric(real_series.dropna(), errors="coerce")
-        is_numeric = numeric_check.notna().all() and len(numeric_check) > 0
-
-        comparison = compute_distribution_comparison(
-            real=real_series,
-            noised=noised_series,
-            column_name=col,
-            is_numeric=is_numeric,
-        )
-        columns_output.append(comparison)
-
-    if not columns_output:
-        raise HTTPException(
-            status_code=400,
-            detail="No chartable output produced. Check column mappings and data types.",
-        )
-
-    return {
-        "dataset_id": dataset_id,
-        "epsilon": body.epsilon,
-        "total_rows": len(df),
-        "dropped_columns": [
-            col for col, role in column_roles.items() if role in DROP_ROLES
-        ],
-        "passthrough_columns": [
-            col for col, role in column_roles.items() if role in PASSTHROUGH_ROLES
-        ],
-        "columns": columns_output,
-    }

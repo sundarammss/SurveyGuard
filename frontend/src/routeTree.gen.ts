@@ -30,7 +30,6 @@ import { Route as AdminSurveysSurveyIdRouteImport } from './routes/admin/surveys
 import { Route as AdminFraudScoreIdRouteImport } from './routes/admin/fraud/$scoreId'
 import { Route as AdminAnonymizationSurveyIdRouteImport } from './routes/admin/anonymization/$surveyId'
 import { Route as AdminAnalyticsParquetRouteImport } from './routes/admin/analytics/parquet'
-import { Route as AdminDatasetsDatasetIdSyntheticDemoRouteImport } from './routes/admin/datasets/$datasetId/synthetic-demo'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -139,12 +138,6 @@ const AdminAnalyticsParquetRoute = AdminAnalyticsParquetRouteImport.update({
   path: '/analytics/parquet',
   getParentRoute: () => AdminRoute,
 } as any)
-const AdminDatasetsDatasetIdSyntheticDemoRoute =
-  AdminDatasetsDatasetIdSyntheticDemoRouteImport.update({
-    id: '/datasets/$datasetId/synthetic-demo',
-    path: '/datasets/$datasetId/synthetic-demo',
-    getParentRoute: () => AdminRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -168,7 +161,6 @@ export interface FileRoutesByFullPath {
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
-  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -189,7 +181,6 @@ export interface FileRoutesByTo {
   '/admin/datasets': typeof AdminDatasetsIndexRoute
   '/admin/fraud': typeof AdminFraudIndexRoute
   '/admin/surveys': typeof AdminSurveysIndexRoute
-  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -214,7 +205,6 @@ export interface FileRoutesById {
   '/admin/datasets/': typeof AdminDatasetsIndexRoute
   '/admin/fraud/': typeof AdminFraudIndexRoute
   '/admin/surveys/': typeof AdminSurveysIndexRoute
-  '/admin/datasets/$datasetId/synthetic-demo': typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -240,7 +230,6 @@ export interface FileRouteTypes {
     | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
-    | '/admin/datasets/$datasetId/synthetic-demo'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -261,7 +250,6 @@ export interface FileRouteTypes {
     | '/admin/datasets'
     | '/admin/fraud'
     | '/admin/surveys'
-    | '/admin/datasets/$datasetId/synthetic-demo'
   id:
     | '__root__'
     | '/'
@@ -285,7 +273,6 @@ export interface FileRouteTypes {
     | '/admin/datasets/'
     | '/admin/fraud/'
     | '/admin/surveys/'
-    | '/admin/datasets/$datasetId/synthetic-demo'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -445,13 +432,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminAnalyticsParquetRouteImport
       parentRoute: typeof AdminRoute
     }
-    '/admin/datasets/$datasetId/synthetic-demo': {
-      id: '/admin/datasets/$datasetId/synthetic-demo'
-      path: '/datasets/$datasetId/synthetic-demo'
-      fullPath: '/admin/datasets/$datasetId/synthetic-demo'
-      preLoaderRoute: typeof AdminDatasetsDatasetIdSyntheticDemoRouteImport
-      parentRoute: typeof AdminRoute
-    }
   }
 }
 
@@ -466,7 +446,6 @@ interface AdminRouteChildren {
   AdminDatasetsIndexRoute: typeof AdminDatasetsIndexRoute
   AdminFraudIndexRoute: typeof AdminFraudIndexRoute
   AdminSurveysIndexRoute: typeof AdminSurveysIndexRoute
-  AdminDatasetsDatasetIdSyntheticDemoRoute: typeof AdminDatasetsDatasetIdSyntheticDemoRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
@@ -480,8 +459,6 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminDatasetsIndexRoute: AdminDatasetsIndexRoute,
   AdminFraudIndexRoute: AdminFraudIndexRoute,
   AdminSurveysIndexRoute: AdminSurveysIndexRoute,
-  AdminDatasetsDatasetIdSyntheticDemoRoute:
-    AdminDatasetsDatasetIdSyntheticDemoRoute,
 }
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
