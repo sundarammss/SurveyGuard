@@ -11,6 +11,7 @@ from app.models import (User, Response, UploadedDatasetRow, AnonymizedResponse,
     AnonymizationRun, AnonymizationReleaseApproval, RedactionReview, RedactionReviewEvent)
 from app.workspace_access import scoped_runs
 from app.services.anonymization.review import payload_hash, review_summary
+from app.services.anonymization.policy import PrivacyPolicy
 
 router = APIRouter(prefix='/api/anonymization-runs', tags=['Redaction review'])
 
@@ -34,7 +35,10 @@ def fields_for(payload, run):
     # Reviewers can exclude a row when a grouping field is unsafe to release.
     if run.source_type == 'survey_response':
         return [f"answer:{answer['question_id']}" for answer in payload.get('answers', [])]
-    mapping = json.loads(run.dataset_mapping_json or '{}')
+    if run.privacy_policy is not None:
+        mapping = PrivacyPolicy.model_validate(run.privacy_policy).review_roles()
+    else:
+        mapping = json.loads(run.dataset_mapping_json or '{}')
     return [name for name in payload if mapping.get(name) in ('free_text', 'sensitive', 'ignore')]
 
 

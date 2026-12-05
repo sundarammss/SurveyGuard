@@ -190,3 +190,153 @@ def test_dataset_release_uses_snapshot_and_excludes_invalid_groups(setup):
 def test_csv_formula_cells_are_escaped(value):
     from app.routers.anonymization import _csv_cell
     assert _csv_cell(value) == "'" + value
+
+
+def test_schema_run_is_workspace_scoped_and_revalidates_after_review(setup, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+    from app.services.anonymization import tasks
+
+    db, client = setup
+    workspace = Workspace(name="Hospital")
+    db.add(workspace)
+    db.flush()
+    creator = _user(db, "schema-creator", workspace.id)
+    reviewer = _user(db, "schema-reviewer", workspace.id)
+    outsider = _user(db, "schema-outsider")
+    db.commit()
+    dispatched = []
+    monkeypatch.setattr(tasks.process_schema_run, "apply_async", lambda args, **kwargs: dispatched.extend(args))
+    monkeypatch.setattr(tasks, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    _sign_in(client, creator)
+    uploaded = client.post("/api/datasets/upload?include_preview=false", files={
+        "file": ("hospital.csv", b"patient_id,age,diagnosis\nP01,21,A\nP02,22,B\nP03,22,B\nP04,21,A\n"),
+    })
+    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.json()["preview_rows"] == []
+    dataset = f"/api/datasets/{uploaded.json()['dataset_id']}"
+    profile = client.get(f"{dataset}/profile")
+    assert profile.status_code == 200
+    assert "P01" not in profile.text
+    assert profile.json()["columns"][0]["suggested_role"] == "direct_identifier"
+
+    policy = {
+        "identifiers": ["patient_id"], "quasi_identifiers": ["age"], "sensitive_attributes": ["diagnosis"],
+        "generalization": {"age": {"method": "age", "interval": 10}}, "k": 2, "l": 2,
+        "suppression": {"enabled": True, "max_suppression_ratio": 0.25},
+    }
+    _sign_in(client, outsider)
+    assert client.get(f"{dataset}/profile").status_code == 404
+    assert client.post(f"{dataset}/anonymization-runs", json={"policy": policy}).status_code == 404
+    _sign_in(client, creator)
+    for invalid_body in ({"policy": None}, {"polciy": policy}):
+        assert client.post(f"{dataset}/anonymization-runs", json=invalid_body).status_code == 422
+    unknown = client.post(f"{dataset}/anonymization-runs", json={"policy": {**policy, "quasi_identifiers": ["unknown"], "generalization": {}}})
+    assert unknown.status_code == 422
+    queued = client.post(f"{dataset}/anonymization-runs", json={"policy": policy})
+    assert queued.status_code == 202, queued.text
+    run_id = queued.json()["id"]
+    assert dispatched == [run_id]
+    tasks.process_schema_run(run_id)
+    tasks.process_schema_run(run_id)  # Redelivered tasks cannot republish output.
+    endpoint = f"/api/anonymization-runs/{run_id}"
+    assert client.get(endpoint).json()["status"] == "completed"
+    report = client.get(f"{endpoint}/privacy-report").json()
+    assert report["valid"] and report["final_record_count"] == 4
+    _sign_in(client, outsider)
+    for suffix in ("", "/privacy-report", "/results", "/download", "/review"):
+        assert client.get(f"{endpoint}{suffix}").status_code == 404
+
+    _sign_in(client, reviewer)
+    items = client.get(f"{endpoint}/review").json()["items"]
+    for row in items:
+        assert client.post(f"{endpoint}/review/{row['id']}", json={
+            "action": "review", "expected_hash": row["hash"], "reason": "Synthetic test data",
+        }).status_code == 200
+    release = client.get(f"{endpoint}/release").json()
+    assert release["eligible_rows"] == 4
+    assert client.post(f"{endpoint}/release/approve", json={"fingerprint": release["fingerprint"]}).status_code == 200
+    exports = client.get(f"{endpoint}/download?format=json")
+    assert exports.status_code == 200
+    assert {tuple(row) for row in exports.json()} == {("age", "diagnosis")}
+
+    stored = db.query(AnonymizedResponse).filter_by(run_id=run_id).first()
+    original = stored.anonymized_payload
+    stored.anonymized_payload = json.dumps({**json.loads(original), "unexpected_column": "private"})
+    db.commit()
+    assert client.get(f"{endpoint}/release").json()["eligible_rows"] == 0
+    stored.anonymized_payload = original
+    db.commit()
+
+    for row in client.get(f"{endpoint}/review").json()["items"][:2]:
+        assert client.post(f"{endpoint}/review/{row['id']}", json={
+            "action": "exclude", "expected_hash": row["hash"], "reason": "Suppress test rows",
+        }).status_code == 200
+    assert client.get(f"{endpoint}/release").json()["eligible_rows"] == 0
+    assert client.get(f"{endpoint}/download").status_code == 409
+
+
+def test_schema_dispatch_and_worker_failures_are_reported(setup, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+    from app.services.anonymization import tasks
+
+    db, client = setup
+    owner = _user(db, "financial-owner")
+    db.commit()
+    _sign_in(client, owner)
+    uploaded = client.post("/api/datasets/upload?include_preview=false", files={
+        "file": ("finance.csv", b"account_id,age,income\n1,21,200\n2,22,300\n"),
+    })
+    dataset = f"/api/datasets/{uploaded.json()['dataset_id']}"
+    policy = {"identifiers": ["account_id"], "quasi_identifiers": ["age"],
+              "sensitive_attributes": ["income"], "k": 2}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private exception contents")
+
+    monkeypatch.setattr(tasks.process_schema_run, "apply_async", fail)
+    failed = client.post(f"{dataset}/anonymization-runs", json={"policy": policy}).json()
+    assert failed["status"] == "failed"
+    assert client.get(f"/api/anonymization-runs/{failed['id']}/privacy-report").json()["failure_code"] == "dispatch_failed"
+
+    monkeypatch.setattr(tasks.process_schema_run, "apply_async", lambda **kwargs: None)
+    monkeypatch.setattr(tasks, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(tasks, "enforce", fail)
+    queued = client.post(f"{dataset}/anonymization-runs", json={"policy": policy}).json()
+    tasks.process_schema_run(queued["id"])
+    endpoint = f"/api/anonymization-runs/{queued['id']}"
+    report = client.get(f"{endpoint}/privacy-report")
+    assert report.json()["failure_code"] == "job_failed"
+    assert "private exception contents" not in report.text
+    assert client.get(f"{endpoint}/download").status_code == 409
+
+
+def test_csv_diversity_is_validated_after_type_coercion():
+    from app.routers.anonymization import _schema_csv_eligible
+
+    run = AnonymizationRun(privacy_policy={
+        "quasi_identifiers": ["age"], "sensitive_attributes": ["code"], "k": 2, "l": 2,
+    })
+    assert not _schema_csv_eligible(run, [{"age": 20, "code": 1}, {"age": 20, "code": "1"}])
+    assert _schema_csv_eligible(run, [{"age": 20, "code": 1}, {"age": 20, "code": "2"}])
+
+
+def test_celery_errback_records_unexpected_schema_worker_failure(setup, monkeypatch):
+    from celery.app.task import Context
+    from sqlalchemy.orm import sessionmaker
+    from app.services.anonymization import tasks
+
+    db, _ = setup
+    owner = _user(db, "errback-owner")
+    run = AnonymizationRun(
+        source_type="uploaded_dataset", created_by=owner.id, status="running",
+        privacy_policy={"quasi_identifiers": ["age"], "k": 2},
+    )
+    db.add(run)
+    db.commit()
+    monkeypatch.setattr(tasks, "SessionLocal", sessionmaker(bind=db.get_bind()))
+    request = Context(id="failed-job", errbacks=[tasks.mark_run_failed.s(run_id=run.id)])
+    tasks.celery_app.backend._call_task_errbacks(request, RuntimeError("private diagnostic"), None)
+    db.refresh(run)
+    assert run.status == "failed"
+    assert run.privacy_report["failure_code"] == "job_failed"
+    assert "private diagnostic" not in run.error_message

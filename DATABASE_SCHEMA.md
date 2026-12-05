@@ -272,6 +272,9 @@ source type:
 | `survey_id` | `INTEGER` FK → `surveys.id` | Yes | Survey source for survey-response runs. |
 | `source_type` | `VARCHAR(50)` | No | `survey_response` or `uploaded_dataset`. |
 | `dataset_id` | `INTEGER` FK → `uploaded_datasets.id` | Yes | Dataset source for upload runs. |
+| `dataset_mapping_json` | `TEXT` | Yes | Legacy uploaded-dataset column mapping snapshot. |
+| `privacy_policy` | `JSON` | Yes | Policy snapshot for a schema-driven upload job. |
+| `privacy_report` | `JSON` | Yes | Aggregate validation, suppression and utility metrics, or the terminal job failure. |
 | `status` | `VARCHAR(50)` | No | `queued`, `running`, `completed`, or `failed`. |
 | `k_threshold` | `INTEGER` | No | Required k-anonymity threshold; defaults to `3`. |
 | `l_diversity_threshold` | `INTEGER` | Yes | Optional l-diversity threshold. |

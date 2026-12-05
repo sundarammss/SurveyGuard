@@ -35,9 +35,12 @@ def upgrade_schema() -> None:
     Base.metadata.create_all(bind=engine)
     _add_workspace_columns()
     with engine.begin() as connection:
-        columns = inspect(connection).get_columns("anonymization_runs")
-        if not any(column["name"] == "dataset_mapping_json" for column in columns):
-            connection.execute(text("ALTER TABLE anonymization_runs ADD COLUMN dataset_mapping_json TEXT"))
+        columns = {column["name"] for column in inspect(connection).get_columns("anonymization_runs")}
+        for name, column_type in (
+            ("dataset_mapping_json", "TEXT"), ("privacy_policy", "JSON"), ("privacy_report", "JSON"),
+        ):
+            if name not in columns:
+                connection.execute(text(f"ALTER TABLE anonymization_runs ADD COLUMN {name} {column_type}"))
     if engine.dialect.name != "mysql":
         return
 

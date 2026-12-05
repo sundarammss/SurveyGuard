@@ -23,11 +23,11 @@ The system follows a monolithic backend architecture with clear separation of co
 - **Framework:** React 19 + TypeScript 6.0
 - **Build Tool:** Vite 8.x with `@vitejs/plugin-react`, `@tailwindcss/vite`, and `@tanstack/router-plugin`
 - **Routing:** `@tanstack/react-router` — file-based, type-safe, auto code-splitting
-- **State Management:** `@tanstack/react-query` (server state), XState 5 (survey navigator finite state machine), React Context (sidebar collapse)
+- **State Management:** `@tanstack/react-query` (server state), XState 5 (survey navigator finite state machine), React Context (desktop sidebar collapse)
 - **Forms:** `@tanstack/react-form`
 - **Tables:** `@tanstack/react-table`
 - **Charts:** Recharts v3 (bar, line, distribution charts)
-- **Styling:** TailwindCSS v4, custom dark theme with emerald accent
+- **Styling:** Tailwind CSS v4 with shared warm paper surfaces, green accents, and a dark navigation sidebar
 - **Animation:** Motion (Framer Motion v12)
 - **Validation:** Zod v4 (shared TypeScript types + runtime validation)
 - **Icons:** Lucide React
@@ -39,7 +39,7 @@ The system follows a monolithic backend architecture with clear separation of co
 frontend/
   src/
     main.tsx                              # Entry: RouterProvider + QueryClientProvider
-    index.css                             # TailwindCSS v4 + dark theme tokens
+    index.css                             # Tailwind CSS v4 and shared theme tokens
     routeTree.gen.ts                      # Auto-generated route tree
     routes/
       __root.tsx                          # Root layout, toast provider, auth init
@@ -59,7 +59,7 @@ frontend/
           $surveyId.tsx                   # Survey builder + branch logic
         admin/anonymization/
           index.tsx                       # Unified Anonymization Hub (2 tabs)
-          $surveyId.tsx                   # Per-survey pipeline detail
+          $surveyId.tsx                   # Run progress, history, and results for a survey
         admin/fraud/
           index.tsx                       # Fraud scores list
           $scoreId.tsx                    # Score detail view
@@ -71,9 +71,10 @@ frontend/
         enumerator/index.tsx              # Active surveys list
         enumerator/surveys/$surveyId.tsx  # Survey taking interface
     components/
+      AnonymizationRunStepper.tsx         # Queue, anonymize, and results stages
       layout/
         Header.tsx
-        Sidebar.tsx                       # Role-based navigation
+        Sidebar.tsx                       # Role-based desktop sidebar and mobile drawer
         SidebarContext.tsx                # Collapse state (localStorage)
         PageContainer.tsx
         JobNotificationPanel.tsx

@@ -41,6 +41,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-this-before-public-deployment}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-openrouter/meta-llama/llama-3.3-8b-instruct:free}
+      SYNTHETIC_MAX_RESPONSES: ${SYNTHETIC_MAX_RESPONSES:-100}
       CORS_ORIGINS: '["http://localhost:${APP_PORT:-8080}"]'
     depends_on:
       schema:
@@ -78,6 +79,13 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-this-before-public-deployment}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-openrouter/meta-llama/llama-3.3-8b-instruct:free}
+      SYNTHETIC_OLLAMA_URL: ${SYNTHETIC_OLLAMA_URL:-http://host.docker.internal:11434}
+      SYNTHETIC_MODEL: ${SYNTHETIC_MODEL:-hf.co/unsloth/gemma-3-4b-it-GGUF:Q4_K_M}
+      SYNTHETIC_REQUEST_TIMEOUT: ${SYNTHETIC_REQUEST_TIMEOUT:-60}
+      SYNTHETIC_GENERATION_CONCURRENCY: ${SYNTHETIC_GENERATION_CONCURRENCY:-1}
+      SYNTHETIC_PERSONA_INDEX: /app/synthetic-data/synthetic/personas.sqlite3
+    extra_hosts:
+      - host.docker.internal:host-gateway
     depends_on:
       schema:
         condition: service_completed_successfully
@@ -92,6 +100,7 @@ services:
     volumes:
       - fraud-models:/app/app/models_dir
       - analytics-data:/app/data/analytics
+      - ./backend/data:/app/synthetic-data:ro
     restart: unless-stopped
 
   mysql:

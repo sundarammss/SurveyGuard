@@ -8,7 +8,7 @@ from app.database import engine
 from app.routers import auth, surveys, ai, responses, fraud, anonymization, analytics, datasets
 from app.routers import collectors as collectors_router
 from app.routers import public_survey as public_survey_router
-from app.routers import workspaces, redaction_review
+from app.routers import workspaces, redaction_review, synthetic
 
 
 app = FastAPI(title="SurveyGuard API")
@@ -36,6 +36,7 @@ app.include_router(collectors_router.router)
 app.include_router(public_survey_router.router)
 app.include_router(workspaces.router)
 app.include_router(redaction_review.router)
+app.include_router(synthetic.router)
 
 @app.get("/")
 def read_root():

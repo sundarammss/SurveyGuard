@@ -8,10 +8,8 @@ Pipeline chain:
         → coarsen_and_reprocess   (dispatched only if violations found)
         → finalize_run
 
-Failure handling:
-    Each task that can fail attaches mark_run_failed as a link_error callback.
-    Presidio being down does NOT fail the pipeline — redact_free_text() falls
-    back gracefully and sets redaction_failed=True inside the payload.
+Schema-policy uploads use process_schema_run and publish rows only after
+final validation. Legacy jobs record redaction failure flags for review.
 """
 from __future__ import annotations
 
@@ -22,14 +20,17 @@ from datetime import datetime, timezone
 from typing import Any
 
 import redis
-from celery import chain, group, shared_task
-from sqlalchemy import text
+from celery import chain, group
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.celery_app import celery_app
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import AnonymizationRun, AnonymizedResponse, Response, Answer, Question
+from app.models import (
+    AnonymizationRun, AnonymizedResponse, DatasetColumnMapping, Question, Response,
+    UploadedDataset, UploadedDatasetRow,
+)
 from app.services.anonymization.generalizers import (
     generalize_gps,
     bucket_duration,
@@ -39,12 +40,15 @@ from app.services.anonymization.generalizers import (
 )
 from app.services.anonymization.pii_engine import redact_free_text, anonymize_column_value
 from app.services.anonymization.release import sensitive_columns, violates_thresholds
+from app.services.anonymization.engine import enforce, stored_key
+from app.services.anonymization.policy import PrivacyPolicy
+from app.services.anonymization.survey_policy import SURVEY_QUASI_IDENTIFIERS, survey_coordinates, survey_paradata
 
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 500
 MAX_COARSEN_PASSES = 3
-QUASI_IDENTIFIERS = ["gps_lat_gen", "gps_lng_gen", "duration_bucket", "date"]
+QUASI_IDENTIFIERS = SURVEY_QUASI_IDENTIFIERS
 
 # ---------------------------------------------------------------------------
 # Redis helper
@@ -68,26 +72,89 @@ def _progress_key(run_id: int) -> str:
 # Error callback
 # ---------------------------------------------------------------------------
 
-@celery_app.task(bind=True)
-def mark_run_failed(self, context, exc, traceback, run_id: int) -> None:
-    """link_error callback: marks an AnonymizationRun as failed."""
+@celery_app.task
+def mark_run_failed(request, exc, traceback, run_id: int) -> None:
+    """Unbound Celery errback, called inline with the failed request and exception."""
     db = SessionLocal()
     try:
-        run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).first()
-        if run and run.status != "failed":
+        run = db.query(AnonymizationRun).filter(AnonymizationRun.id == run_id).with_for_update().first()
+        if run and run.status in ("queued", "running"):
             run.status = "failed"
-            run.error_message = f"{type(exc).__name__}: {exc}"
+            if run.privacy_policy is not None:
+                run.error_message = "The privacy worker could not complete this job."
+                run.privacy_report = {"valid": False, "failure_code": "job_failed", "message": run.error_message}
+            else:
+                run.error_message = f"{type(exc).__name__}: {exc}"
             run.completed_at = datetime.now(timezone.utc)
             db.commit()
-            logger.error("Run %d marked failed: %s", run_id, exc)
+            logger.error("Run %d marked failed: %s", run_id, type(exc).__name__)
     except Exception as e:
         db.rollback()
-        logger.error("Could not mark run %d failed: %s", run_id, e)
+        logger.error("Could not mark run %d failed: %s", run_id, type(e).__name__)
     finally:
         db.close()
 
 
-from app.models.dataset import UploadedDatasetRow, DatasetColumnMapping
+@celery_app.task(ignore_result=True)
+def process_schema_run(run_id: int) -> None:
+    """Process a bounded upload and atomically publish its validated result."""
+    with SessionLocal() as db:
+        run = db.query(AnonymizationRun).filter_by(id=run_id).with_for_update().first()
+        if run is None or run.privacy_policy is None or run.status not in ("queued", "running"):
+            return
+        run.status = "running"
+        run.started_at = run.started_at or datetime.now(timezone.utc)
+        db.commit()
+        try:
+            policy = PrivacyPolicy.model_validate(run.privacy_policy)
+            dataset = db.get(UploadedDataset, run.dataset_id)
+            columns = dataset.column_names
+            sources = db.query(UploadedDatasetRow.id, UploadedDatasetRow.raw_data).filter_by(
+                dataset_id=dataset.id,
+            ).order_by(UploadedDatasetRow.row_index).all()
+            run_count = run.total_records
+            db.rollback()  # Release the read transaction before calling Presidio.
+            if len(sources) != run_count:
+                raise ValueError("Dataset rows changed or are no longer available")
+            rows, report = enforce([source.raw_data for source in sources], columns, policy)
+            serialized = [json.dumps(payload, allow_nan=False) for _, payload in rows]
+            if any(len(payload) > 65_535 for payload in serialized):
+                raise ValueError("A processed row exceeds the storage limit. Reduce exceptionally long cells.")
+        except ValidationError:
+            rows, report = [], {
+                "valid": False, "failure_code": "invalid_dataset_or_policy",
+                "message": "The stored privacy policy is invalid.",
+            }
+        except ValueError as exc:
+            rows, report = [], {
+                "valid": False, "failure_code": "invalid_dataset_or_policy", "message": str(exc),
+            }
+        except Exception as exc:
+            rows, report = [], {
+                "valid": False, "failure_code": "job_failed",
+                "message": "Processing failed. Check worker availability and time limits.",
+            }
+            logger.error("Schema run %d failed (%s)", run_id, type(exc).__name__)
+
+        run = db.query(AnonymizationRun).filter_by(id=run_id).with_for_update().one()
+        if run.status != "running":
+            return
+        if report["valid"]:
+            db.add_all([
+                AnonymizedResponse(
+                    run_id=run_id, dataset_row_id=sources[index].id,
+                    anonymized_payload=encoded,
+                    equivalence_class_key=stored_key(payload, policy.quasi_identifiers),
+                )
+                for (index, payload), encoded in zip(rows, serialized)
+            ])
+        run.privacy_report = report
+        run.status = "completed" if report["valid"] else "failed"
+        run.error_message = report.get("message") or report["failure_code"]
+        run.completed_at = datetime.now(timezone.utc)
+        run.processed_records = report.get("original_record_count", 0)
+        run.progress_pct = 100.0
+        db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -362,21 +429,19 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
                 )
                 question_types = {row[0]: row[1] for row in rows}
 
+            text_cache = {}
             for resp in responses:
                 if resp.id in existing:
                     continue  # Already processed — skip to preserve idempotency
 
-                # --- Generalize quasi-identifiers ---
-                gps_lat_gen, gps_lng_gen = generalize_gps(resp.gps_lat, resp.gps_lng, precision=1)
-                duration_bucket = bucket_duration(resp.duration_seconds)
-                date_gen = date_only(resp.submitted_at)
+                paradata = survey_paradata(resp)
 
                 # --- Redact free-text answers ---
                 answers_payload: list[dict] = []
                 for ans in resp.answers:
                     q_type = question_types.get(ans.question_id, "")
                     if q_type == "free_text" and ans.value:
-                        redacted_value, redaction_failed = redact_free_text(ans.value)
+                        redacted_value, redaction_failed = redact_free_text(ans.value, _cache=text_cache)
                     else:
                         redacted_value = ans.value
                         redaction_failed = False
@@ -390,22 +455,14 @@ def anonymize_batch(self, run_id: int, response_ids: list[int]) -> None:
 
                 payload = {
                     "original_response_id": resp.id,
-                    "gps_lat_gen": gps_lat_gen,
-                    "gps_lng_gen": gps_lng_gen,
-                    "duration_bucket": duration_bucket,
-                    "date": str(date_gen) if date_gen else None,
+                    **paradata,
                     "answers": answers_payload,
                     # Track if any answer had a Presidio failure
                     "any_redaction_failed": any(a["redaction_failed"] for a in answers_payload),
                 }
 
                 eq_key = compute_equivalence_key(
-                    {
-                        "gps_lat_gen": str(gps_lat_gen),
-                        "gps_lng_gen": str(gps_lng_gen),
-                        "duration_bucket": duration_bucket,
-                        "date": str(date_gen),
-                    },
+                    paradata,
                     QUASI_IDENTIFIERS,
                 )
 
@@ -562,16 +619,13 @@ def coarsen_and_reprocess(self, run_id: int, violating_keys: list[str], pass_num
                 logger.info("Run %d: suppressed %d records after max coarsening passes", run_id, len(records))
                 break
 
-            # Determine GPS precision for this pass
-            gps_precision = max(0, 1 - current_pass)
-
             updated_keys: set[str] = set()
             for rec in records:
                 payload = json.loads(rec.anonymized_payload)
                 lat_raw = payload.get("gps_lat_gen")
                 lng_raw = payload.get("gps_lng_gen")
 
-                new_lat, new_lng = generalize_gps(lat_raw, lng_raw, precision=gps_precision)
+                new_lat, new_lng = survey_coordinates(lat_raw, lng_raw, level=1)
                 payload["gps_lat_gen"] = new_lat
                 payload["gps_lng_gen"] = new_lng
                 payload["coarsening_pass"] = current_pass

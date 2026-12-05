@@ -13,6 +13,7 @@ Routes compose shared layouts and controls with the survey branch editor.
 ## Interface
 
 - `WorkspacePanel` provides workspace creation and member invitations on the Operations dashboard. [WorkspacePanel.tsx:WorkspacePanel]
+- `AnonymizationRunStepper` renders the queue, anonymization, and results stages for the selected survey run. [AnonymizationRunStepper.tsx:AnonymizationRunStepper]
 - `ReleaseActions` checks export eligibility, requests independent approval, and offers approved CSV/JSON downloads. [ReleaseActions.tsx:ReleaseActions]
 
 - `SyncPanel` shows the current enumerator’s retained interviews, retry errors, and manual sync. `RedactionReview` provides paginated original/processed comparisons and audited masking, flagging, review, and exclusion actions inside export controls. [SyncPanel.tsx:SyncPanel] [RedactionReview.tsx:RedactionReview]

@@ -6,7 +6,7 @@ The Operations Dashboard summarizes administrative activity and the child routes
 
 ## Interface
 
-- `/admin/` renders the Operations Dashboard with active surveys, total responses, pending fraud reviews, and a **Last Anonymized Run** card. The backend supplies the linked response's submission date from the latest legacy anonymized record when available. [index.tsx:Route] [index.tsx:AdminDashboard] [../../../../backend/app/routers/analytics.py:dashboard]
+- `/admin/` renders the Operations Dashboard with active surveys, total responses, pending fraud reviews, and a **Last anonymization run** card. The backend supplies the linked response's submission date from the latest legacy anonymized record when available. [index.tsx:Route] [index.tsx:AdminDashboard] [../../../../backend/app/routers/analytics.py:dashboard]
 - [Survey analytics](./analytics/README.md)
 - [Anonymization](./anonymization/README.md)
 - [External datasets](./datasets/README.md)
@@ -15,7 +15,7 @@ The Operations Dashboard summarizes administrative activity and the child routes
 
 ## Invariants
 
-- The dashboard shows a spinner while statistics load. Once loading ends, missing counts display `0` and a missing run date displays `Never`. [index.tsx:AdminDashboard]
+- The dashboard shows placeholder cards while statistics load. If the request fails and there are no cached statistics, **Try again** retries it. A successful response without a run date shows **Never**. [index.tsx:AdminDashboard]
 
 ## Side Effects
 

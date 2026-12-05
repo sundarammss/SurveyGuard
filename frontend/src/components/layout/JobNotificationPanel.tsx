@@ -47,11 +47,14 @@ export function JobNotificationPanel() {
     <div className="relative" ref={panelRef}>
       {/* Trigger Button */}
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 rounded-lg bg-bg-tertiary border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
-        title="Anonymization Jobs & Redis Status"
+        aria-expanded={isOpen}
+        aria-label="Anonymization jobs and Redis status"
+        className="relative rounded-lg border border-border bg-bg-tertiary p-2.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
+        title="Anonymization jobs and Redis status"
       >
-        <Activity className="w-5 h-5" />
+        <Activity aria-hidden="true" className="size-5" />
         {activeRuns.length > 0 && (
           <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-white animate-pulse">
             {activeRuns.length}
@@ -67,7 +70,7 @@ export function JobNotificationPanel() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 mt-2 w-96 rounded-[10px] border border-border-light bg-bg-secondary shadow-[0_18px_44px_-12px_rgba(36,42,33,0.4)] z-50 overflow-hidden"
+            className="absolute right-0 z-50 mt-2 w-96 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-[10px] border border-border-light bg-bg-secondary shadow-[0_18px_44px_-12px_rgba(36,42,33,0.4)]"
           >
             {/* Header / Tabs */}
             <div className="flex items-center justify-between border-b border-border px-4 py-3 bg-bg-primary">

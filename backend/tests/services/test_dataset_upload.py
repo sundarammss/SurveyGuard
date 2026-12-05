@@ -80,3 +80,17 @@ def test_json_safety_nan_nat_dates():
     assert rows[1]["score"] is None
     assert rows[0]["dob"] == "1990-05-15T00:00:00"
     assert rows[1]["dob"] is None
+
+
+def test_preserves_leading_zeroes_and_resolves_colliding_headers():
+    cols, rows, _ = parse_and_validate_dataset(
+        b"pin, field ,field,field_2\n001234,first,second,third\n", "sample.csv",
+    )
+    assert cols == ["pin", "field", "field_2", "field_2_2"]
+    assert rows[0] == {"pin": "001234", "field": "first", "field_2": "second", "field_2_2": "third"}
+
+
+def test_malformed_csv_does_not_echo_cells():
+    with pytest.raises(ValueError, match="Failed to parse") as error:
+        parse_and_validate_dataset(b'name,age\n"private malformed value\n', "sample.csv")
+    assert "private" not in str(error.value)

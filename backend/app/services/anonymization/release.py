@@ -2,12 +2,16 @@
 from collections import defaultdict
 from hashlib import sha256
 import json
-from typing import Any
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
 from app.models import AnonymizationRun, AnonymizedResponse, DatasetColumnMapping, RedactionReview
 from app.services.anonymization.review import payload_hash
+from app.services.anonymization.engine import diversity, equivalence_key, validate_rows
+from app.services.anonymization.policy import PrivacyPolicy
+from app.services.anonymization.profiling import canonical_json
+from app.services.anonymization.survey_policy import SURVEY_QUASI_IDENTIFIERS
 
 
 def sensitive_columns(db: Session, run: AnonymizationRun) -> tuple[str, ...]:
@@ -40,10 +44,6 @@ def validate_mapping_outputs(mapping: dict[str, str]) -> None:
         used.add(output)
 
 
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
 def violates_thresholds(
     payloads: list[dict],
     run: AnonymizationRun,
@@ -59,11 +59,7 @@ def violates_thresholds(
         if not columns:
             return True
         return any(
-            len({
-                canonical_json(payload[column])
-                for payload in payloads
-                if payload.get(column) not in (None, "")
-            }) < threshold
+            diversity(payloads, column) < threshold
             for column in columns
         )
 
@@ -71,17 +67,28 @@ def violates_thresholds(
     for payload in payloads:
         for answer in payload.get("answers", []):
             value = answer.get("value")
-            if value not in (None, "") and not answer.get("redaction_failed"):
+            if value not in (None, "", "<REDACTED_BY_REVIEW>") and not answer.get("redaction_failed"):
                 answers[answer["question_id"]].add(canonical_json(value))
     return not answers or any(len(values) < threshold for values in answers.values())
 
 
 def release_candidate(db: Session, run: AnonymizationRun) -> tuple[list[dict], str]:
     """Build the releasable subset and fingerprint the exact reviewed payload."""
+    if run.privacy_policy is not None:
+        return schema_release_candidate(db, run)
+
     columns = sensitive_columns(db, run)
     if run.source_type == "uploaded_dataset" and run.dataset_mapping_json is None:
         # Older runs did not retain the mapping used to group and redact rows.
         return [], ""
+    if run.source_type == "uploaded_dataset":
+        mapping = json.loads(run.dataset_mapping_json)
+        suffixes = {"quasi_identifier": "", "date": "_date", "duration_seconds": "_bucket"}
+        quasi_columns = [column + suffixes[role] for column, role in mapping.items() if role in suffixes]
+        if {"gps_lat", "gps_lon"} <= set(mapping.values()):
+            quasi_columns.extend(("gps_lat_gen", "gps_lng_gen"))
+    else:
+        quasi_columns = SURVEY_QUASI_IDENTIFIERS
     groups = defaultdict(list)
     rows = (
         db.query(AnonymizedResponse)
@@ -110,7 +117,8 @@ def release_candidate(db: Session, run: AnonymizationRun) -> tuple[list[dict], s
             payload.pop("original_response_id", None)
         payload.pop("any_redaction_failed", None)
         payload.pop("coarsening_pass", None)
-        groups[row.equivalence_class_key].append(payload)
+        # Retain legacy grouping boundaries but split any key collisions on actual output values.
+        groups[(row.equivalence_class_key, equivalence_key(payload, quasi_columns))].append(payload)
 
     eligible = [
         payload
@@ -126,3 +134,37 @@ def release_candidate(db: Session, run: AnonymizationRun) -> tuple[list[dict], s
         "rows": eligible,
     }).encode()).hexdigest()
     return eligible, fingerprint
+
+
+def schema_release_candidate(db: Session, run: AnonymizationRun) -> tuple[list[dict], str]:
+    """Revalidate the exact retained rows after any review changes."""
+    if not run.privacy_report or not run.privacy_report.get("valid"):
+        return [], ""
+    policy = PrivacyPolicy.model_validate(run.privacy_policy)
+    columns = policy.output_columns()
+    masked = set(policy.identifiers) - policy.removed_identifier_columns()
+    query = db.query(AnonymizedResponse, RedactionReview).outerjoin(
+        RedactionReview, RedactionReview.row_id == AnonymizedResponse.id,
+    ).filter(AnonymizedResponse.run_id == run.id).order_by(AnonymizedResponse.id)
+    payloads = []
+    for row, review in query:
+        if review and review.status == "excluded" and review.payload_hash == payload_hash(row):
+            continue
+        payload = json.loads(row.anonymized_payload)
+        if payload.keys() != columns or any(payload[column] not in (None, "<MASKED>") for column in masked):
+            return [], ""
+        payloads.append(payload)
+
+    original = run.privacy_report["original_record_count"]
+    omitted = original - len(payloads)
+    budget = Decimal(str(policy.suppression.max_suppression_ratio))
+    if len(payloads) > run.privacy_report["final_record_count"]:
+        return [], ""
+    if omitted < 0 or (omitted and (not policy.suppression.enabled or omitted > original * budget)):
+        return [], ""
+    validation, _ = validate_rows(payloads, policy.quasi_identifiers, policy.sensitive_attributes, policy.k, policy.l)
+    if not validation["k_satisfied"] or validation["l_satisfied"] is False:
+        return [], ""
+    payloads.sort(key=canonical_json)
+    fingerprint = sha256(canonical_json({"policy": run.privacy_policy, "rows": payloads}).encode()).hexdigest()
+    return payloads, fingerprint

@@ -1,4 +1,5 @@
-import { ReleaseActions } from '@/components/ReleaseActions'
+import { DatasetPrivacyPolicy } from '@/components/DatasetPrivacyPolicy'
+import { DatasetPrivacyRun } from '@/components/DatasetPrivacyRun'
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { Header } from '@/components/layout/Header'
@@ -14,7 +15,6 @@ import { useToast } from '@/components/ui/Toast'
 import {
   UploadCloud,
   FileSpreadsheet,
-  Settings,
   Play,
   Trash2,
   AlertTriangle,
@@ -24,65 +24,25 @@ import {
 import {
   useDatasets,
   useUploadDataset,
-  useSaveDatasetMapping,
-  useStartDatasetAnonymizationRun,
   usePurgeDataset,
 } from '@/lib/queries'
-import type {
-  UploadedDataset,
-  DatasetRole,
-  DatasetColumnMappingItem,
-  DatasetUploadResponse,
-} from '@/lib/schemas'
+import type { AnonymizationRun, DatasetColumnMappingItem, UploadedDataset } from '@/lib/schemas'
 import { api } from '@/lib/api'
 
 export const Route = createFileRoute('/admin/datasets/')({
   component: DatasetsPage,
 })
 
-const ROLE_OPTIONS: { role: DatasetRole; label: string; desc: string }[] = [
-  { role: 'quasi_identifier', label: 'Quasi-Identifier', desc: 'Grouped for K-Anonymity (Age, Gender, ZIP)' },
-  { role: 'free_text', label: 'Free Text PII', desc: 'Redacted using Presidio HTTP AI engine' },
-  { role: 'direct_identifier', label: 'Direct Identifier', desc: 'Dropped completely from output (Name, SSN)' },
-  { role: 'gps_lat', label: 'GPS Latitude', desc: 'Generalized to 1 decimal place' },
-  { role: 'gps_lon', label: 'GPS Longitude', desc: 'Generalized to 1 decimal place' },
-  { role: 'date', label: 'Date', desc: 'Truncated to date-only' },
-  { role: 'duration_seconds', label: 'Duration (Seconds)', desc: 'Bucketized into ranges (0-5m, 5-10m...)' },
-  { role: 'sensitive', label: 'Sensitive', desc: 'Passed through unchanged (Medical code)' },
-  { role: 'ignore', label: 'Ignore', desc: 'Passed through unchanged' },
-]
-
 function DatasetsPage() {
   const { showToast } = useToast()
-  const [page] = useState(1)
-  const { data, isLoading } = useDatasets(page, 20)
-
-  // Upload modal state
+  const { data, isLoading } = useDatasets()
   const [isUploadOpen, setIsUploadOpen] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const { mutate: uploadFile, isPending: isUploading } = useUploadDataset()
-
-  // Active dataset for mapping / run / results
-  const [activeDatasetId, setActiveDatasetId] = useState<number | null>(null)
-  const [uploadedPreview, setUploadedPreview] = useState<DatasetUploadResponse | null>(null)
-
-  // Mapping state
-  const [isMappingOpen, setIsMappingOpen] = useState(false)
-  const [columnRoles, setColumnRoles] = useState<Record<string, DatasetRole>>({})
-  const { mutate: saveMapping, isPending: isSavingMapping } = useSaveDatasetMapping(activeDatasetId || 0)
-
-  // Run state
-  const [isRunOpen, setIsRunOpen] = useState(false)
-  const [kThreshold, setKThreshold] = useState(3)
-  const { mutate: startRun, isPending: isStartingRun } = useStartDatasetAnonymizationRun(activeDatasetId || 0)
-
-  // Purge state
+  const [policyDataset, setPolicyDataset] = useState<{ id: number; mappings?: DatasetColumnMappingItem[] } | null>(null)
   const [purgeTarget, setPurgeTarget] = useState<UploadedDataset | null>(null)
   const { mutate: purgeDataset, isPending: isPurging } = usePurgeDataset()
-
-  // Results state
   const [viewRunId, setViewRunId] = useState<number | null>(null)
-  const [runResults, setRunResults] = useState<any>(null)
   const [isLoadingResults, setIsLoadingResults] = useState(false)
 
   // Handle file select & upload
@@ -92,129 +52,19 @@ function DatasetsPage() {
       onSuccess: (res) => {
         showToast({
           type: 'success',
-          message: `Uploaded '${res.filename}' with ${res.row_count} rows. Configure column mapping now.`,
+          message: `Uploaded ${res.row_count} rows. Review the suggested classifications to continue.`,
         })
         setSelectedFile(null)
         setIsUploadOpen(false)
-        setUploadedPreview(res)
-        setActiveDatasetId(res.dataset_id)
-
-        // Initialize default column roles
-        const initialRoles: Record<string, DatasetRole> = {}
-        res.column_names.forEach((col) => {
-          const lower = col.toLowerCase()
-          if (lower.includes('name') || lower.includes('ssn') || lower.includes('phone') || lower.includes('email')) {
-            initialRoles[col] = 'direct_identifier'
-          } else if (lower.includes('lat')) {
-            initialRoles[col] = 'gps_lat'
-          } else if (lower.includes('lon') || lower.includes('lng')) {
-            initialRoles[col] = 'gps_lon'
-          } else if (lower.includes('comment') || lower.includes('text') || lower.includes('feedback') || lower.includes('answer')) {
-            initialRoles[col] = 'free_text'
-          } else if (lower.includes('date') || lower.includes('time')) {
-            initialRoles[col] = 'date'
-          } else if (lower.includes('duration') || lower.includes('sec')) {
-            initialRoles[col] = 'duration_seconds'
-          } else {
-            initialRoles[col] = 'quasi_identifier'
-          }
-        })
-        setColumnRoles(initialRoles)
-        setIsMappingOpen(true)
+        setPolicyDataset({ id: res.dataset_id })
       },
-      onError: (err: any) => {
+      onError: (err: Error) => {
         showToast({
           type: 'error',
           message: err.message || 'Failed to upload dataset',
         })
       },
     })
-  }
-
-  // Open mapping for existing dataset
-  const openMappingForDataset = (ds: UploadedDataset) => {
-    setActiveDatasetId(ds.id)
-    setUploadedPreview(null)
-    const existingRoles: Record<string, DatasetRole> = {}
-    if (ds.mappings && ds.mappings.length > 0) {
-      ds.mappings.forEach((m) => {
-        existingRoles[m.column_name] = m.role
-      })
-    } else {
-      ds.column_names.forEach((col) => {
-        existingRoles[col] = 'quasi_identifier'
-      })
-    }
-    setColumnRoles(existingRoles)
-    setIsMappingOpen(true)
-  }
-
-  // Submit mapping
-  const handleSaveMapping = () => {
-    if (!activeDatasetId) return
-    const mappings: DatasetColumnMappingItem[] = Object.entries(columnRoles).map(([col, role]) => ({
-      column_name: col,
-      role,
-    }))
-
-    // Client-side validations
-    const gpsLatCount = Object.values(columnRoles).filter((r) => r === 'gps_lat').length
-    const gpsLonCount = Object.values(columnRoles).filter((r) => r === 'gps_lon').length
-
-    if (gpsLatCount > 1 || gpsLonCount > 1) {
-      showToast({
-        type: 'error',
-        message: 'At most one column can be mapped as GPS Latitude and one as GPS Longitude.',
-      })
-      return
-    }
-
-    if ((gpsLatCount === 1 && gpsLonCount === 0) || (gpsLatCount === 0 && gpsLonCount === 1)) {
-      showToast({
-        type: 'error',
-        message: 'GPS Latitude and Longitude must be mapped as a pair. You cannot map one without the other.',
-      })
-      return
-    }
-
-    saveMapping(mappings, {
-      onSuccess: () => {
-        showToast({
-          type: 'success',
-          message: 'Column mapping saved. Dataset is ready for anonymization.',
-        })
-        setIsMappingOpen(false)
-      },
-      onError: (err: any) => {
-        showToast({
-          type: 'error',
-          message: err.message || 'Failed to save column mapping',
-        })
-      },
-    })
-  }
-
-  // Trigger anonymization run
-  const handleStartRun = () => {
-    if (!activeDatasetId) return
-    startRun(
-      { k_threshold: kThreshold },
-      {
-        onSuccess: (run) => {
-          showToast({
-            type: 'success',
-            message: `Anonymization job #${run.id} queued. Monitor progress in top notification panel.`,
-          })
-          setIsRunOpen(false)
-        },
-        onError: (err: any) => {
-          showToast({
-            type: 'error',
-            message: err.message || 'Failed to start anonymization run',
-          })
-        },
-      }
-    )
   }
 
   // Purge dataset
@@ -228,7 +78,7 @@ function DatasetsPage() {
         })
         setPurgeTarget(null)
       },
-      onError: (err: any) => {
+      onError: (err: Error) => {
         showToast({
           type: 'error',
           message: err.message || 'Failed to purge dataset',
@@ -241,23 +91,16 @@ function DatasetsPage() {
   const handleViewResults = async (datasetId: number) => {
     setIsLoadingResults(true)
     try {
-      const runs: any[] = await api.get('/api/anonymization-runs')
-      const datasetRun = runs.find((r) => r.dataset_id === datasetId && r.status === 'completed')
-      if (!datasetRun) {
-        showToast({
-          type: 'error',
-          message: 'No completed anonymization run found for this dataset.',
-        })
-        setIsLoadingResults(false)
+      const runs = await api.get<AnonymizationRun[]>(`/api/anonymization-runs?dataset_id=${datasetId}&limit=1`)
+      if (!runs.length) {
+        showToast({ type: 'error', message: 'No anonymization job found for this dataset.' })
         return
       }
-      setViewRunId(datasetRun.id)
-      const res = await api.get(`/api/anonymization-runs/${datasetRun.id}/results?page=1&page_size=20`)
-      setRunResults(res)
-    } catch (err: any) {
+      setViewRunId(runs[0].id)
+    } catch (err) {
       showToast({
         type: 'error',
-        message: err.message || 'Failed to fetch anonymization results',
+        message: err instanceof Error ? err.message : 'Failed to fetch anonymization results',
       })
     } finally {
       setIsLoadingResults(false)
@@ -284,7 +127,7 @@ function DatasetsPage() {
                   External Data Anonymization Pipeline
                 </h3>
                 <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-                  Upload external survey datasets (.csv, .xlsx, .xls) up to 10,000 rows. Configure column roles to drop direct identifiers, redact free-text PII via Presidio AI over HTTP, generalize GPS coordinates, and guarantee K-Anonymity.
+                  Profile CSV and Excel datasets, configure privacy thresholds, and review validation results before export.
                 </p>
               </div>
             </div>
@@ -300,7 +143,7 @@ function DatasetsPage() {
           <EmptyState
             icon={UploadCloud}
             title="No External Datasets Uploaded"
-            description="Upload raw CSV/Excel survey files to run them through the privacy-preserving anonymization pipeline."
+            description="Upload a CSV or Excel dataset to configure an anonymization job."
             action={{
               label: "Upload CSV / Excel",
               onClick: () => setIsUploadOpen(true),
@@ -340,9 +183,9 @@ function DatasetsPage() {
                 key: 'status',
                 header: 'Status',
                 render: (item: UploadedDataset) => {
-                  if (item.status === 'ready') return <Badge variant="success">Ready to Anonymize</Badge>
-                  if (item.status === 'pending_mapping') return <Badge variant="warning">Pending Mapping</Badge>
-                  return <Badge variant="neutral">Purged</Badge>
+                  return item.status === 'purged'
+                    ? <Badge variant="neutral">Purged</Badge>
+                    : <Badge variant="success">Available</Badge>
                 },
               },
               {
@@ -360,43 +203,17 @@ function DatasetsPage() {
                 render: (item: UploadedDataset) => (
                   <div className="flex items-center space-x-2 justify-end">
                     {item.status !== 'purged' && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => openMappingForDataset(item)}
-                        title="Configure Column Roles"
-                      >
-                        <Settings className="w-4 h-4 mr-1" />
-                        Map Roles
-                      </Button>
-                    )}
-
-                    {item.status === 'ready' && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
-                          setActiveDatasetId(item.id)
-                          setIsRunOpen(true)
-                        }}
-                        title="Start Anonymization Job"
-                      >
+                      <Button size="sm" onClick={() => setPolicyDataset(item)}>
                         <Play className="w-4 h-4 mr-1" />
-                        Run Pipeline
+                        Configure privacy
                       </Button>
                     )}
 
-                    {item.status === 'ready' && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleViewResults(item.id)}
-                        disabled={isLoadingResults}
-                      >
-                        <Eye className="w-4 h-4 mr-1" />
-                        Results
-                      </Button>
-                    )}
+                    <Button size="sm" variant="secondary" onClick={() => handleViewResults(item.id)}
+                      disabled={isLoadingResults}>
+                      <Eye className="w-4 h-4 mr-1" />
+                      Jobs
+                    </Button>
 
                     {item.status !== 'purged' && (
                       <Button
@@ -426,11 +243,11 @@ function DatasetsPage() {
               Select a CSV or Excel file to upload
             </p>
             <p className="text-xs text-[var(--color-text-muted)] mt-1">
-              Supports .csv, .xlsx, .xls • Hard cap: max 10,000 rows
+              CSV or .xlsx · Up to 10,000 rows and 10 MiB
             </p>
             <input
               type="file"
-              accept=".csv,.xlsx,.xls"
+              accept=".csv,.xlsx"
               onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
               className="mt-4 text-xs text-[var(--color-text-secondary)] file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[var(--color-accent-muted)] file:text-[var(--color-accent)] hover:file:bg-[var(--color-accent)] hover:file:text-white"
             />
@@ -454,95 +271,14 @@ function DatasetsPage() {
         </div>
       </Modal>
 
-      {/* 2. Column Role Mapping Modal */}
-      <Modal
-        open={isMappingOpen}
-        onClose={() => setIsMappingOpen(false)}
-        title={`Configure Column Roles — Dataset #${activeDatasetId}`}
-      >
-        <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Assign a privacy role to every column in the dataset. At least one column must be mapped as a <strong>Quasi-Identifier</strong> for K-Anonymity.
-          </p>
-
-          {/* Columns list */}
-          <div className="space-y-3">
-            {Object.keys(columnRoles).map((col) => {
-              const sampleVal = uploadedPreview?.preview_rows?.[0]?.[col] ?? 'Sample Data'
-              return (
-                <div
-                  key={col}
-                  className="p-3 bg-[var(--color-bg-tertiary)] rounded-lg border border-[var(--color-border)] flex flex-col md:flex-row md:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <span className="font-medium text-sm text-[var(--color-text-primary)] block truncate">
-                      {col}
-                    </span>
-                    <span className="text-xs text-[var(--color-text-muted)] truncate block">
-                      Sample: <code className="text-accent font-mono">{String(sampleVal)}</code>
-                    </span>
-                  </div>
-
-                  <select
-                    value={columnRoles[col]}
-                    onChange={(e) => setColumnRoles({ ...columnRoles, [col]: e.target.value as DatasetRole })}
-                    className="bg-[var(--color-bg-secondary)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
-                  >
-                    {ROLE_OPTIONS.map((opt) => (
-                      <option key={opt.role} value={opt.role}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[var(--color-border)]">
-            <Button variant="secondary" onClick={() => setIsMappingOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleSaveMapping} disabled={isSavingMapping}>
-              {isSavingMapping ? <LoadingSpinner /> : 'Save Column Mapping'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* 3. Run Pipeline Modal */}
-      <Modal open={isRunOpen} onClose={() => setIsRunOpen(false)} title="Start Dataset Anonymization">
-        <div className="space-y-4">
-          <p className="text-sm text-[var(--color-text-secondary)]">
-            This will trigger a Celery background job to anonymize dataset #{activeDatasetId} using the Presidio HTTP engine and generalize quasi-identifiers.
-          </p>
-
-          <div>
-            <label className="block text-xs font-medium text-[var(--color-text-secondary)] mb-1">
-              K-Anonymity Threshold (k)
-            </label>
-            <input
-              type="number"
-              min={2}
-              max={20}
-              value={kThreshold}
-              onChange={(e) => setKThreshold(parseInt(e.target.value) || 3)}
-              className="w-full bg-[var(--color-bg-tertiary)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm text-[var(--color-text-primary)]"
-            />
-            <span className="text-xs text-[var(--color-text-muted)] mt-1 block">
-              Every equivalence class will have at least {kThreshold} indistinguishable records.
-            </span>
-          </div>
-
-          <div className="flex justify-end space-x-3 pt-4 border-t border-[var(--color-border)]">
-            <Button variant="secondary" onClick={() => setIsRunOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={handleStartRun} disabled={isStartingRun}>
-              {isStartingRun ? <LoadingSpinner /> : 'Start Anonymization Job'}
-            </Button>
-          </div>
-        </div>
+      <Modal open={!!policyDataset} onClose={() => setPolicyDataset(null)} size="lg" title="Dataset privacy policy">
+        {policyDataset && (
+          <DatasetPrivacyPolicy key={policyDataset.id} datasetId={policyDataset.id} mappings={policyDataset.mappings}
+            onStarted={(run) => {
+              setPolicyDataset(null)
+              setViewRunId(run.id)
+            }} />
+        )}
       </Modal>
 
       {/* 4. Purge Modal */}
@@ -568,44 +304,8 @@ function DatasetsPage() {
         </div>
       </Modal>
 
-      {/* 5. Results Modal */}
-      <Modal
-        open={!!viewRunId}
-        onClose={() => setViewRunId(null)}
-        title={`Anonymized Dataset Results — Run #${viewRunId}`}
-      >
-        <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-          {runResults ? (
-            <div>
-              {viewRunId && <ReleaseActions runId={viewRunId} />}
-
-              <div className="text-xs text-[var(--color-text-secondary)] mb-3 flex justify-between">
-                <span>Total Anonymized Records: <strong>{runResults.total}</strong></span>
-                <span>Presidio Redaction Failures: <strong>{runResults.redaction_failed_count}</strong></span>
-              </div>
-
-              <div className="space-y-2">
-                {runResults.items?.slice(0, 10).map((item: any) => (
-                  <div
-                    key={item.id}
-                    className="p-3 bg-[var(--color-bg-tertiary)] rounded-lg text-xs border border-[var(--color-border)] font-mono"
-                  >
-                    <div className="text-[var(--color-accent)] font-semibold mb-1">
-                      Equivalence Key: {item.equivalence_class_key?.substring(0, 16)}...
-                    </div>
-                    <pre className="text-[var(--color-text-primary)] whitespace-pre-wrap overflow-x-auto">
-                      {JSON.stringify(item.anonymized_payload, null, 2)}
-                    </pre>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="flex justify-center py-10">
-              <LoadingSpinner />
-            </div>
-          )}
-        </div>
+      <Modal open={!!viewRunId} onClose={() => setViewRunId(null)} size="lg" title={`Privacy job #${viewRunId}`}>
+        {viewRunId && <DatasetPrivacyRun runId={viewRunId} onSelect={setViewRunId} />}
       </Modal>
     </>
   )

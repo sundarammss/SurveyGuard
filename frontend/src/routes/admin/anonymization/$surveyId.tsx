@@ -1,3 +1,4 @@
+import { AnonymizationRunStepper } from '@/components/AnonymizationRunStepper'
 import { ReleaseActions } from '@/components/ReleaseActions'
 /**
  * /admin/anonymization/$surveyId
@@ -88,30 +89,12 @@ function StatusBadge({ status }: { status: RunStatus }) {
   const isRunning = status === 'running'
 
   return (
-    <motion.span
-      animate={isRunning ? { opacity: [1, 0.6, 1] } : {}}
-      transition={isRunning ? { duration: 1.4, repeat: Infinity } : {}}
+    <span
       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${className}`}
     >
-      <Icon className={`w-3.5 h-3.5 ${isRunning ? 'animate-spin' : ''}`} />
+      <Icon aria-hidden="true" className={`size-3.5 ${isRunning ? 'motion-safe:animate-spin' : ''}`} />
       {label}
-    </motion.span>
-  )
-}
-
-// ─── Progress bar ─────────────────────────────────────────────────────────────
-
-function ProgressBar({ pct }: { pct: number }) {
-  const clamped = Math.min(100, Math.max(0, pct))
-  return (
-    <div className="w-full h-2 rounded-full bg-bg-tertiary overflow-hidden">
-      <motion.div
-        className="h-full rounded-full bg-accent"
-        initial={{ width: 0 }}
-        animate={{ width: `${clamped}%` }}
-        transition={{ duration: 0.4, ease: 'easeOut' }}
-      />
-    </div>
+    </span>
   )
 }
 
@@ -262,8 +245,8 @@ function ProgressPanel({ run }: ProgressPanelProps) {
   const pct = run.progress_pct ?? 0
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="space-y-4 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm text-text-secondary">
             Run <span className="font-mono text-text-primary">#{run.id}</span>
@@ -273,24 +256,24 @@ function ProgressPanel({ run }: ProgressPanelProps) {
             {run.l_diversity_threshold ? ` · l = ${run.l_diversity_threshold}` : ''}
           </p>
         </div>
-        <StatusBadge status={run.status} />
+        <span role="status"><StatusBadge status={run.status} /></span>
       </div>
 
-      <ProgressBar pct={pct} />
+      <AnonymizationRunStepper status={run.status} />
 
-      <div className="flex items-center justify-between text-xs text-text-secondary">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-bg-primary px-3 py-2.5 text-xs text-text-secondary">
         <span>
-          {processed.toLocaleString()} / {total > 0 ? total.toLocaleString() : '—'} records
+          {processed.toLocaleString()}{run.total_records != null ? ` / ${total.toLocaleString()}` : ''} records processed
         </span>
-        <span className="font-mono">{pct.toFixed(1)}%</span>
+        <span className="font-mono font-semibold text-text-primary">{pct.toFixed(1)}%</span>
       </div>
 
-      {run.status === 'failed' && run.error_message && (
-        <div className="flex items-start gap-3 rounded-xl bg-danger-muted border border-danger/30 p-4">
-          <AlertTriangle className="w-4 h-4 text-danger flex-shrink-0 mt-0.5" />
-          <div>
+      {run.status === 'failed' && (
+        <div role="alert" className="flex items-start gap-3 rounded-xl bg-danger-muted border border-danger/30 p-4">
+          <AlertTriangle aria-hidden="true" className="w-4 h-4 text-danger flex-shrink-0 mt-0.5" />
+          <div className="min-w-0">
             <p className="text-sm font-medium text-danger">Run failed</p>
-            <p className="text-xs text-danger/80 mt-1">{run.error_message}</p>
+            {run.error_message && <p className="mt-1 break-words text-xs text-danger">{run.error_message}</p>}
           </div>
         </div>
       )}
@@ -639,18 +622,10 @@ function AnonymizationPage() {
 
   return (
     <>
-      <Header kicker="Privacy / k-anonymity" title="Anonymization Pipeline">
-        {run && (
-          <div className="flex items-center gap-2 text-sm text-text-secondary">
-            <span>Run</span>
-            <span className="font-mono text-text-primary">#{run.id}</span>
-            <StatusBadge status={run.status} />
-          </div>
-        )}
-      </Header>
+      <Header kicker="Privacy / k-anonymity" title="Anonymization Pipeline" />
 
       <PageContainer>
-        <div className="max-w-3xl mx-auto space-y-6">
+        <div className="max-w-3xl mx-auto space-y-4 sm:space-y-6">
           {/* Survey context card */}
           <Card className="p-5">
             <div className="flex items-start gap-4">
@@ -675,7 +650,7 @@ function AnonymizationPage() {
           </Card>
 
           {/* Start-run form */}
-          <Card title="New Anonymization Run" className="p-6">
+          <Card title="New Anonymization Run" className="p-4 sm:p-6">
             <StartRunForm
               surveyId={id}
               isDisabled={isInFlight}
@@ -698,7 +673,7 @@ function AnonymizationPage() {
                 className="space-y-6"
               >
                 {/* Progress card */}
-                <Card title="Run Progress" className="p-6">
+                <Card title="Run Progress" className="p-4 sm:p-6">
                   <ProgressPanel run={run} />
                 </Card>
 
@@ -709,7 +684,7 @@ function AnonymizationPage() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.15 }}
                   >
-                    <Card title="Anonymized Results" className="p-6">
+                    <Card title="Anonymized Results" className="p-4 sm:p-6">
                       <ReleaseActions runId={run.id} />
                       <ResultsTable runId={run.id} />
                     </Card>
@@ -724,21 +699,24 @@ function AnonymizationPage() {
 
           {/* Run History Section */}
           {surveyRuns && surveyRuns.length > 0 && (
-            <Card title="Run History for this Survey" className="p-6">
-              <div className="space-y-2">
-                {surveyRuns.map((r) => {
+            <Card title="Run History for this Survey" className="p-4 sm:p-6">
+              <div className="space-y-2 pt-4">
+                {surveyRuns.map((historyRun) => {
+                  const r = run?.id === historyRun.id ? run : historyRun
                   const isSelected = r.id === effectiveRunId
                   return (
-                    <div
+                    <button
                       key={r.id}
+                      type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setActiveRunId(r.id)}
-                      className={`p-3 rounded-lg border cursor-pointer transition-all flex items-center justify-between ${
+                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-left transition-colors ${
                         isSelected
                           ? 'bg-[var(--color-bg-hover)] border-[var(--color-accent)]'
                           : 'bg-[var(--color-bg-tertiary)] border-[var(--color-border)] hover:border-[var(--color-border-light)]'
                       }`}
                     >
-                      <div className="flex items-center space-x-3">
+                      <span className="flex flex-wrap items-center gap-2 sm:gap-3">
                         <span className="font-mono text-xs font-bold text-text-primary">
                           #{r.id}
                         </span>
@@ -746,17 +724,17 @@ function AnonymizationPage() {
                         <span className="text-xs text-text-secondary">
                           k={r.k_threshold} {r.l_diversity_threshold ? `· l=${r.l_diversity_threshold}` : ''}
                         </span>
-                      </div>
+                      </span>
 
-                      <div className="flex items-center space-x-3 text-xs text-text-secondary">
+                      <span className="flex flex-wrap items-center gap-2 text-xs text-text-secondary sm:gap-3">
                         <span>
-                          {r.processed_records} / {r.total_records || 0} records ({r.progress_pct}%)
+                          {r.processed_records.toLocaleString()}{r.total_records != null ? ` / ${r.total_records.toLocaleString()}` : ''} records ({r.progress_pct}%)
                         </span>
                         {isSelected && (
-                          <span className="text-accent font-semibold text-xs">Viewing Report</span>
+                          <span className="font-semibold text-accent">Selected</span>
                         )}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   )
                 })}
               </div>

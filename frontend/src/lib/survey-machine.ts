@@ -1,5 +1,5 @@
 import { setup, assign, enqueueActions } from 'xstate'
-import type { Question, BranchRule, QuestionTiming } from './schemas'
+import type { Question, BranchCondition, BranchRule, QuestionTiming } from './schemas'
 
 export interface SurveyContext {
   currentAnswers: Record<number, string>
@@ -12,6 +12,12 @@ export type SurveyEvent =
   | { type: 'ANSWER'; questionId: number; value: string }
   | { type: 'NEXT'; currentQuestionId: number }
 
+export interface SurveyNavigationStep {
+  fromQuestionId: number
+  toQuestionId: number | null
+  condition: BranchCondition | null
+}
+
 export function createSurveyMachine(
   questions: Question[],
   branchRules: BranchRule[],
@@ -19,7 +25,8 @@ export function createSurveyMachine(
     answers: Record<number, string>,
     timings: Record<number, number>,
     questionTimings: QuestionTiming[]
-  ) => void
+  ) => void,
+  onNavigate?: (step: SurveyNavigationStep) => void
 ) {
   const sortedQuestions = [...questions].sort((a, b) => a.order - b.order)
   const questionIds = new Set(questions.map(q => q.id))
@@ -52,6 +59,11 @@ export function createSurveyMachine(
         ]
       }
     })
+
+    const transitionActions = (toQuestionId: number | null, condition: BranchCondition | null) =>
+      onNavigate
+        ? [recordTimingAction, () => onNavigate({ fromQuestionId: q.id, toQuestionId, condition })]
+        : recordTimingAction
     
     states[`q_${q.id}`] = {
       entry: assign({
@@ -74,7 +86,7 @@ export function createSurveyMachine(
         },
         NEXT: [
           ...rules.map(rule => {
-            let condition: any = null
+            let condition: BranchCondition | null = null
             try {
               condition = typeof rule.condition_json === 'string'
                 ? JSON.parse(rule.condition_json)
@@ -103,12 +115,12 @@ export function createSurveyMachine(
                   default: return false
                 }
               },
-              actions: recordTimingAction
+              actions: transitionActions(rule.to_question_id, condition)
             }
           }),
           {
             target: nextQuestion ? `q_${nextQuestion.id}` : 'completed',
-            actions: recordTimingAction
+            actions: transitionActions(nextQuestion?.id ?? null, null)
           }
         ]
       }

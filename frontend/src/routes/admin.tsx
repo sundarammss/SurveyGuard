@@ -34,12 +34,10 @@ function AdminLayoutContent() {
   const { isCollapsed } = useSidebar()
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg-primary)] flex overflow-x-hidden">
+    <div className="flex min-h-screen overflow-x-clip bg-bg-primary">
       <Sidebar />
       <main
-        className={`flex-1 ${
-          isCollapsed ? 'ml-20' : 'ml-64'
-        } min-h-screen transition-all duration-300 min-w-0 overflow-x-hidden`}
+        className={`min-h-screen min-w-0 flex-1 motion-safe:transition-[margin] motion-safe:duration-300 ${isCollapsed ? 'lg:ml-20' : 'lg:ml-64'}`}
       >
         <Outlet />
       </main>

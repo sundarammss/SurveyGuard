@@ -21,6 +21,7 @@ celery_app = Celery(
         "app.services.anonymization.tasks",
         "app.services.fraud_detection.tasks",
         "app.services.analytics.tasks",
+        "app.services.synthetic.tasks",
     ],
 )
 

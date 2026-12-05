@@ -21,10 +21,11 @@ def require_survey(db: Session, survey_id: int, user: User) -> Survey:
     return survey
 
 
-def require_dataset(db: Session, dataset_id: int, user: User) -> UploadedDataset:
-    dataset = db.query(UploadedDataset).filter(
+def require_dataset(db: Session, dataset_id: int, user: User, *, lock: bool = False) -> UploadedDataset:
+    query = db.query(UploadedDataset).filter(
         UploadedDataset.id == dataset_id, UploadedDataset.workspace_id == user.workspace_id,
-    ).first()
+    )
+    dataset = (query.with_for_update() if lock else query).first()
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset

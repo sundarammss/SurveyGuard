@@ -10,12 +10,18 @@ import { Badge } from '@/components/ui/Badge'
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { Modal } from '@/components/ui/Modal'
 import { FlowEditor } from '@/components/survey-builder/FlowEditor'
+import { SyntheticResponses } from '@/components/SyntheticResponses'
+import { SurveyTestPanel } from '@/components/survey-builder/SurveyTestPanel'
 import { Sparkles, Plus, Trash2, Pencil, X, Check, GripVertical, MapPin, Clock, Calendar, User, ClipboardList, ChevronDown, AlertCircle, CheckSquare, Square, Copy, ExternalLink, Globe, Smartphone, Lock, Unlock } from 'lucide-react'
 import { useSurvey, useSurveyResponses, useDeleteQuestion, useUpdateQuestion, useAddQuestion, useResponseDetail, useGenerateAIQuestions, useCollectors, useCreateCollector, useUpdateCollector, useDeleteCollector } from '@/lib/queries'
 import type { Question, AIQuestionCandidate, Collector } from '@/lib/schemas'
 
 export const Route = createFileRoute('/admin/surveys/$surveyId')({
   component: SurveyDetail,
+  validateSearch: (search: Record<string, unknown>): { syntheticRun?: number } => ({
+    syntheticRun: typeof search.syntheticRun === 'number' && Number.isSafeInteger(search.syntheticRun)
+      && search.syntheticRun >= 0 ? search.syntheticRun : undefined,
+  }),
 })
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -927,7 +933,19 @@ function SurveyDetail() {
   const { mutate: updateQuestion, isPending: isUpdating } = useUpdateQuestion(id)
   const { mutate: addQuestion, isPending: isAdding } = useAddQuestion(id)
 
-  const [activeTab, setActiveTab] = useState('questions')
+  const [managementTab, setManagementTab] = useState('questions')
+  const { syntheticRun } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const activeTab = syntheticRun === undefined ? managementTab : 'synthetic'
+  const openSyntheticRun = (runId: number) => void navigate({ search: { syntheticRun: runId } })
+  const changeTab = (tab: string) => {
+    if (tab === 'synthetic') {
+      if (syntheticRun === undefined) openSyntheticRun(0)
+    } else {
+      setManagementTab(tab)
+      if (syntheticRun !== undefined) void navigate({ search: { syntheticRun: undefined } })
+    }
+  }
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null)
   const [isAddingNew, setIsAddingNew] = useState(false)
   const [isAIGenerating, setIsAIGenerating] = useState(false)
@@ -985,11 +1003,14 @@ function SurveyDetail() {
             tabs={[
               { id: 'questions', label: 'Questions & Builder' },
               { id: 'flow', label: 'Branch Logic' },
+              { id: 'test', label: 'Test Survey' },
               { id: 'collectors', label: 'Collectors & Links' },
               { id: 'responses', label: 'Responses' },
+              { id: 'synthetic', label: 'Synthetic Responses' },
             ]}
             activeTab={activeTab}
-            onChange={setActiveTab}
+            onChange={changeTab}
+            className="flex-wrap"
           />
         </div>
 
@@ -1111,6 +1132,13 @@ function SurveyDetail() {
             <FlowEditor surveyId={survey.id} questions={survey.questions ?? []} branchRules={survey.branch_rules ?? []} />
           </div>
         )}
+
+        {activeTab === 'synthetic' && (
+          <SyntheticResponses key={id} surveyId={id} initialAudience={survey.description?.trim() || ''}
+            runId={syntheticRun ?? 0} onOpen={openSyntheticRun} />
+        )}
+
+        {activeTab === 'test' && <SurveyTestPanel survey={survey} />}
 
         {/* ── Responses Tab ── */}
         {activeTab === 'responses' && (

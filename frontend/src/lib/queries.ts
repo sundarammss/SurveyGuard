@@ -21,11 +21,9 @@ import type {
   AnonymizedRecord,
   DashboardStats,
   AnonymizationRun,
-  AnonymizationRunCreateInput,
   AnonymizationResults,
   UploadedDataset,
   DatasetUploadResponse,
-  DatasetColumnMappingItem,
   Collector,
   CollectorCreateInput,
   PublicSurvey,
@@ -400,7 +398,7 @@ export function useUploadDataset() {
     mutationFn: async (file: File) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/datasets/upload', {
+      const res = await fetch('/api/datasets/upload?include_preview=false', {
         method: 'POST',
         body: formData,
         credentials: 'include',
@@ -417,22 +415,10 @@ export function useUploadDataset() {
   });
 }
 
-export function useSaveDatasetMapping(datasetId: number) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (mappings: DatasetColumnMappingItem[]) =>
-      api.post(`/api/datasets/${datasetId}/mapping`, { mappings }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['datasets'] });
-      qc.invalidateQueries({ queryKey: ['datasets', datasetId] });
-    },
-  });
-}
-
 export function useStartDatasetAnonymizationRun(datasetId: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: AnonymizationRunCreateInput) =>
+    mutationFn: (data: { policy: object }) =>
       api.post<AnonymizationRun>(`/api/datasets/${datasetId}/anonymization-runs`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['datasets'] });

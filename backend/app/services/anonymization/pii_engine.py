@@ -291,11 +291,7 @@ def redact_free_text(
         try:
             resp = httpx.post(analyzer_url, json=analyzer_payload, timeout=8.0)
             if resp.status_code != 200:
-                logger.warning(
-                    "Presidio analyzer returned %s: %s",
-                    resp.status_code,
-                    resp.text[:200],
-                )
+                logger.warning("Presidio analyzer returned %s", resp.status_code)
                 return None
             return resp.json()
         except httpx.ConnectError:
@@ -309,10 +305,10 @@ def redact_free_text(
                     return None
                 return resp.json()
             except Exception as exc:
-                logger.warning("Presidio analyzer connect retry failed: %s", exc)
+                logger.warning("Presidio analyzer connect retry failed: %s", type(exc).__name__)
                 return None
         except Exception as exc:
-            logger.warning("Presidio analyzer error: %s", exc)
+            logger.warning("Presidio analyzer error: %s", type(exc).__name__)
             return None
 
     analyzer_results = _call_analyzer()
@@ -362,18 +358,14 @@ def redact_free_text(
     try:
         resp = httpx.post(anonymizer_url, json=anonymizer_payload, timeout=8.0)
         if resp.status_code != 200:
-            logger.warning(
-                "Presidio anonymizer returned %s: %s",
-                resp.status_code,
-                resp.text[:200],
-            )
+            logger.warning("Presidio anonymizer returned %s", resp.status_code)
             result = (_fail_closed_text(), True)
             if _cache is not None:
                 _cache[text] = result
             return result
         redacted = resp.json().get("text")
     except Exception as exc:
-        logger.warning("Presidio anonymizer error: %s", exc)
+        logger.warning("Presidio anonymizer error: %s", type(exc).__name__)
         result = (_fail_closed_text(), True)
         if _cache is not None:
             _cache[text] = result
@@ -426,7 +418,7 @@ def register_custom_presidio_recognizers() -> None:
                 f"{settings.PRESIDIO_ANALYZER_URL}/recognizers",
                 json=rec,
                 timeout=3.0,
-            )
+            ).raise_for_status()
             logger.info("Registered Presidio recognizer: %s", rec["name"])
         except Exception as exc:
             logger.warning(
@@ -520,3 +512,21 @@ def anonymize_column_value(
 
     # Generic free-text fallback — go through Presidio
     return _store(redact_free_text(val_str, _cache=_cache))
+
+
+def identifier_patterns(value: str) -> set[str]:
+    """Return local full-cell pattern names without contacting Presidio."""
+    patterns = {
+        "aadhaar": _AADHAAR_PATTERN,
+        "pan": _PAN_PATTERN,
+        "phone": _PHONE_PATTERN,
+        "email": _EMAIL_PATTERN,
+        "passport": _PASSPORT_PATTERN,
+        "driver_license": _DRIVER_LICENSE_PATTERN,
+        "employee_id": _EMPLOYEE_ID_PATTERN,
+        "ipv4": _IPV4_PATTERN,
+    }
+    matches = {name for name, pattern in patterns.items() if pattern.fullmatch(value)}
+    if _CARD_CANDIDATE_PATTERN.fullmatch(value) and _is_luhn_valid(value):
+        matches.add("payment_card")
+    return matches

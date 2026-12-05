@@ -1,13 +1,14 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Text, Boolean, Float, DateTime,
-    ForeignKey, UniqueConstraint, Index,
+    ForeignKey, UniqueConstraint, Index, JSON,
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
 
 from app.models.dataset import UploadedDataset, UploadedDatasetRow, DatasetColumnMapping
 from app.models.analytics import AnalyticsOutbox
+from app.models.synthetic import SyntheticResponse, SyntheticRun
 
 
 class Workspace(Base):
@@ -198,6 +199,8 @@ class AnonymizationRun(Base):
     )  # 'survey_response' | 'uploaded_dataset'
     dataset_id = Column(Integer, ForeignKey("uploaded_datasets.id"), nullable=True)
     dataset_mapping_json = Column(Text, nullable=True)
+    privacy_policy = Column(JSON, nullable=True)
+    privacy_report = Column(JSON, nullable=True)
     status = Column(
         String(50), nullable=False, default="queued"
     )  # queued | running | completed | failed

@@ -77,7 +77,7 @@ flowchart LR
 | 5 | **Survey Collection** | GPS and timing for field interviews, plus public survey links with optional expiry and response limits |
 | 6 | **ML Fraud Detection** | Unsupervised IsolationForest model using 5 engineered paradata features + Evaluation Harness |
 | 7 | **Anonymization Hub** | Unified UI for both survey-response and external-file anonymization |
-| 8 | **Survey Anonymization** | Background generalization, redaction, and equivalence-class checks |
+| 8 | **Survey Anonymization** | Background redaction and equivalence-class checks with a live progress stepper |
 | 9 | **External Dataset Pipeline** | Upload CSV/Excel, map column roles, run k-anonymity, purge raw data |
 | 10 | **Analytics Dashboard** | Survey Analytics workspace (trends, question breakdowns, cross-tabs, data quality) over DuckDB/Parquet; fraud and k-anonymity visuals live in Fraud Detection / Anonymization |
 | 11 | **Admin Dashboard** | Active surveys, total responses, pending reviews, and a legacy anonymization date |
@@ -245,7 +245,8 @@ The background anonymization workflow for survey responses is available at `/adm
 
 **Pipeline Execution:**
 - Celery workers process runs asynchronously through Redis.
-- Real-time progress polling (every 2 seconds) with animated progress bar
+- **Run Progress** shows **Queue → Anonymize → Results**, along with the processed record count and percentage. The selected run refreshes every two seconds until it completes or fails. A failed run displays the error when one is available.
+- Select a row in **Run History for this Survey** to inspect a previous run. Completed runs show anonymized results and export review controls.
 - Dual-ID separation (`original_response_id` vs `dataset_row_id`) prevents foreign key constraint conflicts
 - Remaining threshold violations are suppressed. Downloads exclude suppressed rows and redaction failures, recheck k and optional l on the eligible subset, and require approval from another workspace administrator. Approval covers an exact content fingerprint; downloads record an audit event. Older dataset runs without a mapping snapshot must be rerun.
 
@@ -305,7 +306,9 @@ Survey Analytics workspace at `/admin/analytics/parquet` — DuckDB aggregates o
 
 ### 11. 🏠 Admin Dashboard
 
-The Operations Dashboard at `/admin` shows active surveys, total responses, and pending fraud reviews. The **Last Anonymized Run** card uses the linked response's submission date from the latest legacy anonymized record when available.
+The Operations Dashboard at `/admin` shows active surveys, total responses, and pending fraud reviews. The **Last anonymization run** card uses the linked response's submission date from the latest legacy anonymized record when available. If statistics fail to load, select **Try again**.
+
+Use **Open navigation** in the header on phones and tablets. The desktop sidebar can collapse to an icon rail, and both layouts highlight the current section.
 
 ---
 
@@ -466,11 +469,21 @@ POST /api/surveys/{id}/responses
 The complete application can run as Docker containers: the React frontend,
 FastAPI API, Celery worker, MySQL, Redis, and Presidio services.
 
+From the project root, copy `.env.example` if `.env` is missing.
+
 ```bash
-# From the project root
-cp .env.example .env
-# Edit .env and replace every password and SECRET_KEY value.
-docker compose up -d
+if [ ! -e .env ]; then
+  (umask 077 && cp .env.example .env)
+fi
+```
+
+On a fresh install, edit `.env` to replace the placeholders. Use distinct,
+URL-safe passwords for MySQL and a separate random value for `SECRET_KEY`.
+Then start the stack and wait for it to be ready.
+
+```bash
+docker compose config --quiet
+docker compose up -d --wait
 ```
 
 Compose builds the schema, API, worker, and frontend images from local source. MySQL, Redis, and Presidio use published images. Docker can still fetch base images during a build.
@@ -478,6 +491,19 @@ Compose builds the schema, API, worker, and frontend images from local source. M
 Open `http://localhost:8080` (or the `APP_PORT` set in `.env`). The frontend
 proxies `/api` requests internally to the API container, so no frontend API URL
 configuration is required.
+
+For a disposable local demo, load sample accounts and surveys after the API is
+running. The seed creates accounts with shared demo credentials.
+
+```bash
+docker compose exec api uv run --no-sync python -m app.seed
+```
+
+To apply frontend changes to a running stack, rebuild the frontend service.
+
+```bash
+docker compose up -d --no-deps --build --wait frontend
+```
 
 To view service logs or stop the stack:
 
@@ -489,6 +515,33 @@ docker compose down
 Database, Redis, and fraud-model data are stored in Docker volumes and remain
 available after `docker compose down`. Use `docker compose down -v` only when
 you deliberately want to erase that Docker data.
+
+#### MySQL authentication and startup
+
+If Compose reports that MySQL is unhealthy and the API status is `Created`,
+inspect the health-check output. The check connects as `surveyguard` and executes
+`SELECT 1` before Compose starts the schema migration and API.
+The commands here assume the default Compose project name `surveyguard`.
+
+```bash
+docker compose ps -a
+docker inspect --format '{{range .State.Health.Log}}{{println .Output}}{{end}}' surveyguard-mysql-1
+```
+
+`ERROR 1045` means MySQL rejected the login. The MySQL image applies
+`MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD` when it initializes an empty volume.
+For an existing volume, use the credentials stored in MySQL. Exported shell
+variables take precedence over `.env` during Compose configuration.
+
+If the local MySQL data is disposable, recreate the MySQL volume to apply the
+password settings from `.env`. **This permanently deletes the MySQL database.**
+
+```bash
+docker compose stop mysql
+docker compose rm -f mysql
+docker volume rm surveyguard_mysql-data
+docker compose up -d --wait
+```
 
 ### 1. Backend Setup
 ```bash

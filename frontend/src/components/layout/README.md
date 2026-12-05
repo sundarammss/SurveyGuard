@@ -6,9 +6,9 @@ Shared shell components provide portal navigation, page headers, and anonymizati
 
 ## Interface
 
-- `Sidebar` renders role-based links, account details, and sign-out controls. [Sidebar.tsx:Sidebar]
-- `SidebarProvider` supplies collapse state, a toggle, and a setter through `useSidebar`. [SidebarContext.tsx:SidebarProvider] [SidebarContext.tsx:useSidebar]
-- `Header` renders a page title, an optional kicker, and caller-supplied actions. `PageContainer` wraps page content. [Header.tsx:Header] [PageContainer.tsx:PageContainer]
+- `Sidebar` renders role-based links, highlights the current section on nested routes, and provides account details and sign-out controls. The desktop sidebar can collapse to an icon rail. On smaller screens, **Open navigation** opens a drawer that closes on link selection, outside interaction, or Escape. [Sidebar.tsx:Sidebar] [Sidebar.tsx:SidebarContent] [Header.tsx:Header]
+- `SidebarProvider` supplies the desktop collapse state, a toggle, and a setter through `useSidebar`. [SidebarContext.tsx:SidebarProvider] [SidebarContext.tsx:useSidebar]
+- `Header` renders a sticky page title, an optional kicker, and caller-supplied actions. On narrow screens, actions sit below the title. `PageContainer` adjusts page padding to the available width. [Header.tsx:Header] [PageContainer.tsx:PageContainer]
 - `JobNotificationPanel` displays anonymization runs and Redis queue information. [JobNotificationPanel.tsx:JobNotificationPanel]
 
 ## Invariants

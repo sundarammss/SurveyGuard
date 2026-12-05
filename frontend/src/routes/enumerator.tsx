@@ -35,14 +35,12 @@ function EnumeratorLayoutContent() {
   const { isCollapsed } = useSidebar()
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg-primary)] flex overflow-x-hidden">
+    <div className="flex min-h-screen overflow-x-clip bg-bg-primary">
       <Sidebar />
       <main
-        className={`flex-1 ${
-          isCollapsed ? 'ml-20' : 'ml-64'
-        } min-h-screen transition-all duration-300 min-w-0 overflow-x-hidden`}
+        className={`min-h-screen min-w-0 flex-1 motion-safe:transition-[margin] motion-safe:duration-300 ${isCollapsed ? 'lg:ml-20' : 'lg:ml-64'}`}
       >
-        <div className="bg-[var(--color-warning-muted)] text-[var(--color-warning)] p-2 text-center text-sm border-b border-[var(--color-warning)]">
+        <div className="border-b border-warning/30 bg-warning-muted px-4 py-2 text-center text-xs text-warning sm:text-sm">
           Field collection: prepare surveys online, then collect offline and sync from your dashboard.
         </div>
         <Outlet />

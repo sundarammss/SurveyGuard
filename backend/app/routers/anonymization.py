@@ -19,6 +19,7 @@ import csv
 import io
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
 import redis
@@ -43,9 +44,11 @@ from app.models import (
 )
 from app.schemas import AnonymizedRecordResponse
 from app.services.anonymization_service import anonymize_responses
-from app.services.anonymization.tasks import start_anonymization_run
+from app.services.anonymization.tasks import mark_run_failed, process_schema_run, start_anonymization_run
 from app.services.anonymization.review import review_summary
 from app.services.anonymization.release import release_candidate, validate_mapping_outputs
+from app.services.anonymization.engine import validate_rows
+from app.services.anonymization.policy import PrivacyPolicy
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Anonymization"])
@@ -62,6 +65,12 @@ class AnonymizationRunRequest(BaseModel):
     l_diversity_threshold: Optional[int] = Field(default=None, ge=2)
 
 
+class DatasetRunRequest(AnonymizationRunRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    policy: PrivacyPolicy | None = None
+
+
 class AnonymizationRunResponse(BaseModel):
     id: int
     survey_id: Optional[int] = None
@@ -71,6 +80,7 @@ class AnonymizationRunResponse(BaseModel):
     k_threshold: int
     l_diversity_threshold: Optional[int] = None
     progress_pct: float
+    has_privacy_report: bool = False
     total_records: Optional[int] = None
     processed_records: int
     error_message: Optional[str] = None
@@ -178,7 +188,7 @@ def create_anonymization_run(
     try:
         start_anonymization_run.apply_async(
             args=[run.id],
-            link_error=None,  # mark_run_failed is registered inside the task chain
+            link_error=mark_run_failed.s(run_id=run.id),
         )
     except Exception as e:
         logger.warning(f"Celery task dispatch failed: {e}. Running task synchronously as fallback.")
@@ -211,14 +221,18 @@ def create_anonymization_run(
 )
 def create_dataset_anonymization_run(
     dataset_id: int,
-    body: AnonymizationRunRequest,
+    body: DatasetRunRequest,
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ) -> JSONResponse:
     """Kick off a new asynchronous anonymization run for an uploaded dataset (admin only)."""
     from app.models.dataset import DatasetColumnMapping
 
-    dataset = require_dataset(db, dataset_id, admin)
+    dataset = require_dataset(db, dataset_id, admin, lock=True)
+    if body.policy is not None:
+        return _create_schema_run(db, dataset, admin, body)
+    if "policy" in body.model_fields_set:
+        raise HTTPException(422, "Provide a privacy policy object or omit the policy field for legacy runs")
 
     if dataset.status != "ready":
         raise HTTPException(
@@ -273,7 +287,7 @@ def create_dataset_anonymization_run(
     try:
         start_anonymization_run.apply_async(
             args=[run.id],
-            link_error=None,
+            link_error=mark_run_failed.s(run_id=run.id),
         )
     except Exception as e:
         logger.warning(f"Celery task dispatch failed: {e}. Running task synchronously as fallback.")
@@ -299,6 +313,52 @@ def create_dataset_anonymization_run(
     )
 
 
+def _create_schema_run(db, dataset, admin, body: DatasetRunRequest) -> JSONResponse:
+    if dataset.status == "purged":
+        raise HTTPException(409, "Raw rows have been purged")
+    if body.model_fields_set & {"k_threshold", "l_diversity_threshold"}:
+        raise HTTPException(422, "Set k and l inside the privacy policy")
+    policy = body.policy
+    try:
+        policy.validate_columns(dataset.column_names, dataset.row_count)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    run = AnonymizationRun(
+        source_type="uploaded_dataset", dataset_id=dataset.id, status="queued",
+        k_threshold=policy.k, l_diversity_threshold=policy.l, created_by=admin.id,
+        total_records=dataset.row_count, privacy_policy=policy.model_dump(mode="json"),
+    )
+    db.add(run)
+    db.commit()
+    try:
+        process_schema_run.apply_async(args=[run.id], link_error=mark_run_failed.s(run_id=run.id), retry=False)
+    except Exception as exc:
+        logger.error("Could not dispatch schema run %d (%s)", run.id, type(exc).__name__)
+        failed = db.query(AnonymizationRun).filter_by(id=run.id).with_for_update().populate_existing().one()
+        if failed.status == "queued":
+            failed.status = "failed"
+            failed.error_message = "Could not queue the privacy job. Check the background worker and broker."
+            failed.privacy_report = {"valid": False, "failure_code": "dispatch_failed", "message": failed.error_message}
+            failed.completed_at = datetime.now(timezone.utc)
+        db.commit()
+    return JSONResponse(status_code=202, content=AnonymizationRunResponse.model_validate(run).model_dump())
+
+
+@router.get("/anonymization-runs/{run_id}/privacy-report")
+def get_privacy_report(
+    run_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    run = scoped_runs(db, admin).filter_by(id=run_id).first()
+    if run is None:
+        raise HTTPException(404, "Anonymization run not found")
+    if run.privacy_report is None:
+        raise HTTPException(409, "A schema privacy report is unavailable for this run")
+    return JSONResponse(content=run.privacy_report, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/surveys/{survey_id}/anonymization-runs", response_model=list[AnonymizationRunResponse])
 def get_survey_anonymization_runs(
     survey_id: int,
@@ -316,7 +376,7 @@ def get_survey_anonymization_runs(
     for run in runs:
         processed = (
             _live_processed_count(run.id, run.processed_records)
-            if run.status == "running"
+            if run.status == "running" and run.privacy_policy is None
             else run.processed_records
         )
         total = run.total_records or 1
@@ -355,7 +415,7 @@ def get_latest_survey_anonymization_run(
 
     processed = (
         _live_processed_count(run.id, run.processed_records)
-        if run.status == "running"
+        if run.status == "running" and run.privacy_policy is None
         else run.processed_records
     )
     total = run.total_records or 1
@@ -380,6 +440,7 @@ def get_latest_survey_anonymization_run(
 def get_all_anonymization_runs(
     status: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
+    dataset_id: int | None = Query(None, ge=1),
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ) -> list[dict]:
@@ -387,13 +448,16 @@ def get_all_anonymization_runs(
     query = scoped_runs(db, admin)
     if status:
         query = query.filter(AnonymizationRun.status == status)
+    if dataset_id is not None:
+        require_dataset(db, dataset_id, admin)
+        query = query.filter(AnonymizationRun.dataset_id == dataset_id)
     runs = query.order_by(AnonymizationRun.id.desc()).limit(limit).all()
 
     result = []
     for run in runs:
         processed = (
             _live_processed_count(run.id, run.processed_records)
-            if run.status == "running"
+            if run.status == "running" and run.privacy_policy is None
             else run.processed_records
         )
         total = run.total_records or 1
@@ -473,7 +537,7 @@ def get_anonymization_run(
 
     processed = (
         _live_processed_count(run_id, run.processed_records)
-        if run.status == "running"
+        if run.status == "running" and run.privacy_policy is None
         else run.processed_records
     )
 
@@ -492,12 +556,14 @@ def get_anonymization_run(
         "total_records": run.total_records,
         "processed_records": processed,
         "error_message": run.error_message,
+        "has_privacy_report": run.privacy_report is not None,
     }
 
 
 @router.get("/anonymization-runs/{run_id}/results", response_model=AnonymizationResultsResponse)
 def get_anonymization_results(
     run_id: int,
+    response: FAResponse,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
     db: Session = Depends(get_db),
@@ -547,6 +613,7 @@ def get_anonymization_results(
         for row in rows
     ]
 
+    response.headers["Cache-Control"] = "no-store"
     return {
         "run_id": run_id,
         "total": total,
@@ -581,6 +648,8 @@ def download_anonymization_results(
     else:
         output = io.StringIO()
         keys = list(dict.fromkeys(key for payload in payloads for key in payload))
+        if not _schema_csv_eligible(run, payloads):
+            raise HTTPException(409, "CSV serialization violates the privacy policy. Download JSON instead.")
         writer = csv.writer(output)
         writer.writerow([_csv_cell(key) for key in keys])
         for payload in payloads:
@@ -609,6 +678,24 @@ def _csv_cell(value):
     return value
 
 
+def _schema_csv_eligible(run: AnonymizationRun, payloads: list[dict]) -> bool:
+    if run.privacy_policy is None:
+        return True
+    headers = {key for row in payloads for key in row}
+    if len({_csv_cell(key) for key in headers}) != len(headers):
+        return False
+    policy = PrivacyPolicy.model_validate(run.privacy_policy)
+    csv_rows = [
+        {key: str(_csv_cell(row[key])) if row.get(key) is not None else ""
+         for key in policy.quasi_identifiers + policy.sensitive_attributes}
+        for row in payloads
+    ]
+    validation, _ = validate_rows(
+        csv_rows, policy.quasi_identifiers, policy.sensitive_attributes, policy.k, policy.l,
+    )
+    return validation["k_satisfied"] and validation["l_satisfied"] is not False
+
+
 def _release_run(db: Session, run_id: int, user: User, *, lock: bool = False) -> AnonymizationRun:
     query = scoped_runs(db, user).filter(AnonymizationRun.id == run_id)
     run = (query.with_for_update() if lock else query).first()
@@ -635,6 +722,7 @@ def get_release_status(
     return {
         "review": review_summary(db, run.id),
         "eligible_rows": len(payloads),
+        "csv_available": bool(payloads) and _schema_csv_eligible(run, payloads),
         "fingerprint": fingerprint,
         "approved": bool(payloads and approval and approval.fingerprint == fingerprint),
         "can_approve": admin.id != run.created_by,

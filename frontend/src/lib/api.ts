@@ -20,15 +20,18 @@ class ApiClientError extends Error {
 
 async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    let errorData: { detail?: string; message?: string } = {};
+    let errorData: { detail?: string | { loc?: string[]; msg: string }[]; message?: string } = {};
     try {
       errorData = await response.json();
     } catch {
       // Response body might not be JSON
     }
+    const detail = Array.isArray(errorData.detail)
+      ? errorData.detail.map(({ loc, msg }) => [loc?.slice(1).join('.'), msg].filter(Boolean).join(' — ')).join(' ')
+      : errorData.detail;
     throw new ApiClientError({
-      message: errorData.detail || errorData.message || `Request failed with status ${response.status}`,
-      detail: errorData.detail,
+      message: detail || errorData.message || `Request failed with status ${response.status}`,
+      detail,
       status: response.status,
     });
   }

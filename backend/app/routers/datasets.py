@@ -3,12 +3,11 @@ app/routers/datasets.py — FastAPI router for external dataset upload, column m
 """
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import (
-    APIRouter, Depends, File, HTTPException, Query, UploadFile, status,
+    APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status,
 )
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
@@ -20,9 +19,8 @@ from app.models import AnonymizationRun, User
 from app.models.dataset import (
     DatasetColumnMapping, UploadedDataset, UploadedDatasetRow,
 )
-from app.services.dataset.upload import parse_and_validate_dataset
-
-logger = logging.getLogger(__name__)
+from app.services.dataset.upload import MAX_UPLOAD_BYTES, parse_and_validate_dataset
+from app.services.anonymization.profiling import profile_columns
 
 router = APIRouter(prefix="/api/datasets", tags=["Datasets"])
 # Secondary router for non-prefixed route aliases (/datasets/...)
@@ -72,8 +70,10 @@ class UploadedDatasetResponse(BaseModel):
 
 @router.post("/upload", status_code=201)
 @alias_router.post("/upload", status_code=201)
-async def upload_dataset(
+def upload_dataset(
+    response: Response,
     file: UploadFile = File(...),
+    include_preview: bool = Query(True),
     db: Session = Depends(get_db),
     admin: User = Depends(require_role("admin")),
 ):
@@ -88,15 +88,11 @@ async def upload_dataset(
         )
 
     try:
-        contents = await file.read()
+        contents = file.file.read(MAX_UPLOAD_BYTES + 1)
         cols, rows_data, row_count = parse_and_validate_dataset(contents, file.filename)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
-        logger.exception("Failed to parse uploaded dataset: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to process dataset file: {str(e)}"
-        )
+
 
     # Save UploadedDataset
     dataset = UploadedDataset(
@@ -108,8 +104,7 @@ async def upload_dataset(
         status="pending_mapping",
     )
     db.add(dataset)
-    db.commit()
-    db.refresh(dataset)
+    db.flush()
 
     # Bulk insert UploadedDatasetRow
     db_rows = [
@@ -123,7 +118,8 @@ async def upload_dataset(
     db.bulk_save_objects(db_rows)
     db.commit()
 
-    preview_rows = rows_data[:20]
+    response.headers["Cache-Control"] = "no-store"
+    preview_rows = rows_data[:20] if include_preview else []
 
     return {
         "dataset_id": dataset.id,
@@ -133,6 +129,22 @@ async def upload_dataset(
         "preview_rows": preview_rows,
         "status": dataset.status,
     }
+
+
+@router.get("/{dataset_id}/profile")
+@alias_router.get("/{dataset_id}/profile")
+def get_dataset_profile(
+    dataset_id: int,
+    response: Response,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_role("admin")),
+):
+    dataset = require_dataset(db, dataset_id, admin)
+    if dataset.status == "purged":
+        raise HTTPException(409, "Raw rows have been purged")
+    rows = [data for (data,) in db.query(UploadedDatasetRow.raw_data).filter_by(dataset_id=dataset.id)]
+    response.headers["Cache-Control"] = "no-store"
+    return {"row_count": len(rows), "columns": profile_columns(dataset.column_names, rows)}
 
 
 @router.post("/{dataset_id}/mapping")
@@ -322,18 +334,19 @@ def purge_dataset(
     Updates UploadedDataset.status = 'purged' and purged_at = now().
     Rejects with 409 if any AnonymizationRun is queued or running against it.
     """
-    dataset = require_dataset(db, dataset_id, admin)
+    dataset = require_dataset(db, dataset_id, admin, lock=True)
 
     # Check for queued or running anonymization runs against this dataset
-    active_runs = (
-        db.query(AnonymizationRun)
+    active_run = (
+        db.query(AnonymizationRun.id)
         .filter(
             AnonymizationRun.dataset_id == dataset_id,
             AnonymizationRun.status.in_(["queued", "running"]),
         )
-        .count()
+        .with_for_update()
+        .first()
     )
-    if active_runs > 0:
+    if active_run:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot purge dataset while an anonymization run is queued or running",

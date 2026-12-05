@@ -226,17 +226,12 @@ export const anonymizationRunSchema = z.object({
   k_threshold: z.number(),
   l_diversity_threshold: z.number().nullable().optional(),
   progress_pct: z.number(),
+  has_privacy_report: z.boolean().optional(),
   total_records: z.number().nullable().optional(),
   processed_records: z.number(),
   error_message: z.string().nullable().optional(),
 });
 export type AnonymizationRun = z.infer<typeof anonymizationRunSchema>;
-
-export const anonymizationRunCreateSchema = z.object({
-  k_threshold: z.number().int().min(2, 'k must be at least 2'),
-  l_diversity_threshold: z.number().int().min(2).nullable().optional(),
-});
-export type AnonymizationRunCreateInput = z.infer<typeof anonymizationRunCreateSchema>;
 
 export const anonymizedResponseItemSchema = z.object({
   id: z.number(),

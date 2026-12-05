@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button'
 
 interface ReleaseStatus {
   eligible_rows: number
+  csv_available: boolean
   fingerprint: string
   approved: boolean
   review: { complete: boolean; pending: number; flagged: number }
@@ -32,16 +33,20 @@ export function ReleaseActions({ runId }: { runId: number }) {
       <RedactionReview runId={runId} />
       {!release.review.complete && <p role="status">Complete redaction review: {release.review.pending} unreviewed, {release.review.flagged} flagged.</p>}
       <div className="text-sm text-[var(--color-text-secondary)]">
+        {!release.eligible_rows && <p role="status">The current rows do not qualify for export. Check the review decisions and privacy thresholds.</p>}
         <p>{release.eligible_rows} eligible rows · {release.approved ? 'Approved' : 'Awaiting approval'}</p>
         {!release.approved && !release.can_approve && <p>Ask another administrator to review this run.</p>}
+        {release.eligible_rows > 0 && !release.csv_available && <p>Only JSON preserves the configured privacy thresholds.</p>}
         {approve.isError && <p role="alert">{approve.error.message}</p>}
       </div>
       <div className="flex gap-2">
         {release.approved && release.review.complete ? (
           <>
-            <Button size="sm" variant="secondary" onClick={() => window.location.assign(`/api/anonymization-runs/${runId}/download?format=csv`)}>
-              Download CSV
-            </Button>
+            {release.csv_available && (
+              <Button size="sm" variant="secondary" onClick={() => window.location.assign(`/api/anonymization-runs/${runId}/download?format=csv`)}>
+                Download CSV
+              </Button>
+            )}
             <Button size="sm" variant="secondary" onClick={() => window.location.assign(`/api/anonymization-runs/${runId}/download?format=json`)}>
               Download JSON
             </Button>

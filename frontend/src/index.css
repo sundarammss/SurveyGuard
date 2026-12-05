@@ -58,13 +58,13 @@
 
 html {
   scroll-behavior: smooth;
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100vw;
 }
 
 body {
   @apply bg-bg-primary text-text-primary font-sans antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100vw;
   /* faint ledger dot grid — graph-paper, not neon */
   background-image: radial-gradient(circle, rgba(36, 42, 33, 0.055) 1px, transparent 1.2px);
